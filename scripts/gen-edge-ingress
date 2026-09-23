@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+#
+# Generate or update systems/vps/edge-ingress.nix by discovering enabled
+# quadlet stacks across cluster nodes (e.g. m1s, nixos-pveVM) using nix eval.
+#
+# Existing service modes ("public", "private", "blocked") are strictly preserved.
+# Newly discovered services default to "blocked".
+#
+# Usage:
+#   gen-edge-ingress [--dry-run] [-o <output-file>] [hosts...]
+#
+# Examples:
+#   gen-edge-ingress
+#   gen-edge-ingress --dry-run
+#   gen-edge-ingress m1s nixos-pveVM
+#
+
+set -euo pipefail
+
+show_help() {
+  cat <<EOF
+Usage: gen-edge-ingress [--dry-run] [-o <output-file>] [hosts...]
+
+Discovers enabled container stacks from cluster nodes and generates or updates
+the declarative edge ingress service catalog in systems/vps/edge-ingress.nix.
+
+Arguments:
+  [hosts...]         Target hosts to inspect (default: m1s nixos-pveVM)
+
+Options:
+  -n, --dry-run      Print generated Nix configuration to stdout without writing to disk
+  -o, --output FILE  Destination output file (default: \$NH_FLAKE/systems/vps/edge-ingress.nix)
+  -h, --help         Show this help message and exit
+
+Environment overrides:
+  PLATFORM_DIR       Base directory of nix-platform (default: /persist/storage/nix-platform)
+  NH_FLAKE           Flake directory (default: \$PLATFORM_DIR/nix-system-config)
+  NH_PRIVATE         Private flake directory (default: \$PLATFORM_DIR/nix-private)
+
+Examples:
+  gen-edge-ingress
+  gen-edge-ingress --dry-run
+  gen-edge-ingress m1s nixos-pveVM
+EOF
+}
+
+DRY_RUN=false
+OUTPUT_FILE=""
+POSITIONAL=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run|-n)
+      DRY_RUN=true
+      shift
+      ;;
+    -o|--output)
+      OUTPUT_FILE="$2"
+      shift 2
+      ;;
+    --help|-h)
+      show_help
+      exit 0
+      ;;
+    *)
+      POSITIONAL+=("$1")
+      shift
+      ;;
+  esac
+done
+
+PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
+NH_FLAKE="${NH_FLAKE:-${PLATFORM_DIR}/nix-system-config}"
+NH_PRIVATE="${NH_PRIVATE:-${PLATFORM_DIR}/nix-private}"
+OUTPUT_FILE="${OUTPUT_FILE:-${NH_FLAKE}/systems/vps/edge-ingress.nix}"
+
+if [ ${#POSITIONAL[@]} -gt 0 ]; then
+  TARGET_HOSTS=("${POSITIONAL[@]}")
+else
+  TARGET_HOSTS=("m1s" "nixos-pveVM")
+fi
+
+# Infrastructure stacks that should never be proxied as public edge web applications
+IGNORED_STACKS=("traefik" "alloy" "podman-exporter" "docker-socket-proxy" "crowdsec" "wireguard" "frps" "frpc" "common")
+
+is_ignored() {
+  local item="$1"
+  for ignored in "${IGNORED_STACKS[@]}"; do
+    if [[ "$item" == "$ignored" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+echo "→ Discovering services across hosts: ${TARGET_HOSTS[*]}..."
+
+# Read existing configuration if present to preserve user-configured modes
+EXISTING_CONFIG_JSON="{}"
+if [ -f "$OUTPUT_FILE" ]; then
+  echo "→ Reading existing configuration from $OUTPUT_FILE to preserve modes..."
+  EXISTING_CONFIG_JSON=$(nix eval --json --impure --expr "(import ${OUTPUT_FILE} { lib = (import <nixpkgs> {}).lib; }).hmStacks.traefik.edgeIngress or {}" 2>/dev/null || echo "{}")
+fi
+
+# Collect discovered services per host
+DISCOVERED_SERVICES="{}"
+
+for host in "${TARGET_HOSTS[@]}"; do
+  echo "  Evaluating enabled traefik-ext containers on ${host}..."
+  CONTAINERS_JSON=$(nix eval --json "${NH_FLAKE}#nixosConfigurations.${host}.config.home-manager.users.vops.virtualisation.quadlet.containers" \
+    --apply 'containers: builtins.listToAttrs (builtins.concatMap (name: let c = containers.${name}; cleanName = builtins.replaceStrings ["-main"] [""] name; in if (c.traefik-ext.enable or false) && !(builtins.elem cleanName ["alloy" "crowdsec" "traefik" "podman-exporter" "docker-socket-proxy"]) then [{ name = cleanName; value = { subdomain = c.traefik-ext.subdomain or cleanName; }; }] else []) (builtins.attrNames containers))' \
+    --override-input nix-private "path:${NH_PRIVATE}" 2>/dev/null || echo "{}")
+
+  if [ "$CONTAINERS_JSON" != "{}" ]; then
+    STACK_NAMES=$(echo "$CONTAINERS_JSON" | jq -r 'keys[]')
+    for stack in $STACK_NAMES; do
+      SUBDOMAIN=$(echo "$CONTAINERS_JSON" | jq -r --arg s "$stack" '.[$s].subdomain')
+
+      # If subdomain has a dot (e.g. gatus.m1s, home.pvevm), follow traefik-ext node pattern
+      if [[ "$SUBDOMAIN" == *"."* ]]; then
+        NODE_SUFFIX="${SUBDOMAIN#*.}"
+        SVC_KEY="${stack}-${NODE_SUFFIX}"
+      else
+        SVC_KEY="$stack"
+      fi
+
+      echo "    + Found service: $SVC_KEY (subdomain: $SUBDOMAIN, node: $host)"
+      DISCOVERED_SERVICES=$(echo "$DISCOVERED_SERVICES" | jq \
+        --arg key "$SVC_KEY" \
+        --arg node "$host" \
+        --arg sub "$SUBDOMAIN" \
+        '.[$key] = { "node": $node, "subdomain": $sub }')
+    done
+  else
+    echo "    Warning: Could not evaluate containers for host '$host'. Skipping."
+  fi
+done
+
+# Merge existing services and newly discovered services
+# Existing configuration takes priority for mode, custom subdomain, port, scheme
+MERGED_SERVICES=$(jq -n \
+  --argjson existing "$EXISTING_CONFIG_JSON" \
+  --argjson discovered "$DISCOVERED_SERVICES" '
+  ($existing.services // {}) as $existingSvcs |
+  ($discovered // {}) as $discSvcs |
+  $discSvcs |
+  to_entries |
+  map({
+    key: .key,
+    value: {
+      node: .value.node,
+      mode: ($existingSvcs[.key].mode // "blocked"),
+      subdomain: ($existingSvcs[.key].subdomain // .value.subdomain // null),
+      port: ($existingSvcs[.key].port // null),
+      scheme: ($existingSvcs[.key].scheme // null)
+    }
+  }) |
+  from_entries
+')
+
+# Generate Nix formatted output
+TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+NIX_BUFFER=$(cat <<EOF
+# Auto-generated by scripts/gen-edge-ingress on ${TIMESTAMP}
+# Declarative Edge Ingress routing for remote cluster services on VPS.
+# Edit the 'mode' attribute ("public", "private", or "blocked") for each service.
+# Re-running scripts/gen-edge-ingress will preserve your customized modes.
+
+{...}: {
+  hmStacks.traefik.edgeIngress = {
+    enable = true;
+
+    nodeAddresses = {
+      m1s = "100.64.0.1";
+      nixos-pveVM = "100.64.0.2";
+      vps = "100.64.0.3";
+    };
+
+    services = {
+EOF
+)
+
+# Sort services and group or format them cleanly
+SERVICE_KEYS=$(echo "$MERGED_SERVICES" | jq -r 'keys[]' | sort)
+
+for svc in $SERVICE_KEYS; do
+  SVC_NODE=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].node')
+  SVC_MODE=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].mode')
+  SVC_SUB=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].subdomain')
+  SVC_PORT=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].port')
+  SVC_SCHEME=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].scheme')
+
+  NIX_BUFFER+=$'\n'
+  NIX_BUFFER+="      ${svc} = {"$'\n'
+  NIX_BUFFER+="        mode = \"${SVC_MODE}\";"$'\n'
+  NIX_BUFFER+="        node = \"${SVC_NODE}\";"$'\n'
+
+  if [ "$SVC_SUB" != "null" ] && [ -n "$SVC_SUB" ] && [ "$SVC_SUB" != "$svc" ]; then
+    NIX_BUFFER+="        subdomain = \"${SVC_SUB}\";"$'\n'
+  fi
+  if [ "$SVC_PORT" != "null" ] && [ -n "$SVC_PORT" ] && [ "$SVC_PORT" != "443" ]; then
+    NIX_BUFFER+="        port = ${SVC_PORT};"$'\n'
+  fi
+  if [ "$SVC_SCHEME" != "null" ] && [ -n "$SVC_SCHEME" ] && [ "$SVC_SCHEME" != "https" ]; then
+    NIX_BUFFER+="        scheme = \"${SVC_SCHEME}\";"$'\n'
+  fi
+
+  NIX_BUFFER+="      };"$'\n'
+done
+
+NIX_BUFFER+=$(cat <<EOF
+    };
+  };
+}
+EOF
+)
+
+if [ "$DRY_RUN" = true ]; then
+  echo ""
+  echo "=== [DRY RUN] Generated edge-ingress.nix ==="
+  echo "$NIX_BUFFER"
+  echo "============================================"
+  echo ""
+  echo "✓ Dry run complete. No files were written to disk."
+  exit 0
+fi
+
+mkdir -p "$(dirname "$OUTPUT_FILE")"
+echo "$NIX_BUFFER" > "$OUTPUT_FILE"
+echo "→ Written to $OUTPUT_FILE"
+
+echo "→ Formatting with alejandra..."
+(cd "$NH_FLAKE" && nix fmt "$OUTPUT_FILE" 2>/dev/null || true)
+
+echo "✓ Edge ingress configuration updated successfully!"

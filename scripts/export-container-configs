@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#
+# Export container configs to DEST_DIR
+#
+# Usage: ./export-container-configs.sh [DEST_DIR]
+#
+# DEST_DIR defaults to /home/vops/persist/stacks/config
+
+set -euo pipefail
+
+DEST_DIR="${1:-/home/vops/persist/stacks/config}"
+
+for c in $(podman ps --format '{{.Names}}'); do
+  files=$(podman inspect "$c" | grep -o '/nix/store/[^"]*' | grep -v 'podman-' | grep -v ':' | sort -u || true)
+  if [ -n "$files" ]; then
+    mkdir -p "$DEST_DIR/$c"
+    count=$(echo "$files" | wc -l)
+    echo "[$c] Exporting $count file(s):"
+    echo "$files" | while read -r f; do
+      cp -rf "$f" "$DEST_DIR/$c/"
+      echo "  $(basename "$f")"
+    done
+    echo ""
+  else
+    echo "[$c] No config files found, skipping."
+    echo ""
+  fi
+done

@@ -1,0 +1,21 @@
+# Nix build artifacts
+result
+result-*
+
+# Direnv & environment
+.direnv
+.envrc
+
+# Temporary & backup files
+*.bak
+*.swp
+DEBUG_*
+*._nix
+
+# SSH keys
+keys.nix
+*ed25519*
+
+# Secrets & legacy paths
+*keys*.txt
+decrypted*

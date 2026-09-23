@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+#
+# Hot-reload Traefik edge ingress dynamic routes on VPS (or specified edge host)
+# by building or taking 10-edge-ingress.yml and pushing it over SSH,
+# triggering Traefik's inotify live reload without a full NixOS system rebuild.
+#
+# Usage:
+#   deploy-edge-ingress [--dry-run] [host] [config-file]
+#
+# Examples:
+#   deploy-edge-ingress
+#   deploy-edge-ingress vps
+#   deploy-edge-ingress --dry-run
+#   deploy-edge-ingress vps /path/to/custom-10-edge-ingress.yml
+#
+
+set -euo pipefail
+
+show_help() {
+  cat <<EOF
+Usage: deploy-edge-ingress [--dry-run] [host] [config-file]
+
+Builds (or takes) 10-edge-ingress.yml and deploys it to the edge proxy host
+over SSH, triggering Traefik dynamic configuration hot-reload without
+performing a full NixOS rebuild.
+
+Arguments:
+  [host]             Edge proxy host running Traefik (default: vps)
+  [config-file]      Optional path to a local YAML config file. If omitted,
+                     the file is evaluated and built from the flake.
+
+Options:
+  -n, --dry-run      Evaluate/display 10-edge-ingress.yml without pushing to remote
+  -h, --help         Show this help message and exit
+
+Environment overrides:
+  SSH_USER           SSH user to connect as (default: admin)
+  PLATFORM_DIR       Base directory of nix-platform (default: /persist/storage/nix-platform)
+  NH_FLAKE           Flake directory (default: \$PLATFORM_DIR/nix-system-config)
+  NH_PRIVATE         Private flake directory (default: \$PLATFORM_DIR/nix-private)
+  REMOTE_CONFIG_PATH Destination path on host (default: /persist/storage/home/vops/stacks/config/traefik/conf.d/10-edge-ingress.yml)
+
+Examples:
+  deploy-edge-ingress
+  deploy-edge-ingress vps
+  deploy-edge-ingress --dry-run
+  deploy-edge-ingress vps ./10-edge-ingress.yml
+EOF
+}
+
+DRY_RUN=false
+POSITIONAL=()
+
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run|-n)
+      DRY_RUN=true
+      ;;
+    --help|-h)
+      show_help
+      exit 0
+      ;;
+    *)
+      POSITIONAL+=("$arg")
+      ;;
+  esac
+done
+
+HOST="${POSITIONAL[0]:-vps}"
+CUSTOM_FILE="${POSITIONAL[1]:-}"
+
+PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
+NH_FLAKE="${NH_FLAKE:-${PLATFORM_DIR}/nix-system-config}"
+NH_PRIVATE="${NH_PRIVATE:-${PLATFORM_DIR}/nix-private}"
+SSH_USER="${SSH_USER:-admin}"
+REMOTE_CONFIG_PATH="${REMOTE_CONFIG_PATH:-/persist/storage/home/vops/stacks/config/traefik/conf.d/10-edge-ingress.yml}"
+
+# Resolve target host IP
+echo "→ Resolving IP for host '$HOST'..."
+HOST_IP=$(nix eval --raw --impure --expr "(import ${NH_PRIVATE}/system-info.nix { lib = (import <nixpkgs> {}).lib; usersInfo = {}; }).${HOST}.hostIP" 2>/dev/null || true)
+
+if [ -z "$HOST_IP" ]; then
+  echo "Error: Could not resolve IP for host '$HOST' from ${NH_PRIVATE}/system-info.nix"
+  exit 1
+fi
+
+echo "  Target host: ${HOST} (${HOST_IP})"
+if [ "$DRY_RUN" = true ]; then
+  echo "  Mode: DRY RUN (will not push to remote)"
+fi
+
+if [ -n "$CUSTOM_FILE" ]; then
+  if [ ! -f "$CUSTOM_FILE" ]; then
+    echo "Error: Provided config file '$CUSTOM_FILE' does not exist."
+    exit 1
+  fi
+  CONFIG_OUT="$CUSTOM_FILE"
+  echo "→ Using local file: $CONFIG_OUT"
+else
+  echo "→ Evaluating and building 10-edge-ingress.yml from flake..."
+  NIX_EXPR="(builtins.getFlake \"${NH_FLAKE}\").outputs.nixosConfigurations.${HOST}.config.home-manager.users.vops.hmStacks.traefik.settingsEdgeIngressFile"
+  if ! CONFIG_OUT=$(nix build --impure --expr "$NIX_EXPR" \
+    --override-input nix-private "path:${NH_PRIVATE}" \
+    --no-link --print-out-paths); then
+    echo "Error: Failed to build settingsEdgeIngressFile from flake for host '${HOST}'."
+    echo "Ensure hmStacks.traefik.edgeIngress.enable is true and flake builds cleanly."
+    exit 1
+  fi
+  echo "→ Generated: $CONFIG_OUT"
+fi
+
+if [ "$DRY_RUN" = true ]; then
+  echo ""
+  echo "=== [DRY RUN] Generated 10-edge-ingress.yml ==="
+  cat "$CONFIG_OUT"
+  echo "==============================================="
+  echo ""
+  echo "✓ Dry run complete. No files were written to ${HOST}."
+  exit 0
+fi
+
+echo "→ Pushing 10-edge-ingress.yml to ${HOST} (${HOST_IP})..."
+cat "$CONFIG_OUT" | ssh "${SSH_USER}@${HOST_IP}" \
+  "sudo mkdir -p \$(dirname ${REMOTE_CONFIG_PATH}) && sudo tee ${REMOTE_CONFIG_PATH} > /dev/null && sudo chown -R 1000:100 \$(dirname ${REMOTE_CONFIG_PATH})"
+
+echo "✓ Successfully deployed edge ingress routes to ${HOST}! Traefik inotify watcher will hot-reload automatically."

@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+#
+# Deploy NixOS configuration to a remote host using nh
+#
+# Usage: nh-remote <hostname> [extra-args...]
+#
+# Example: nh-remote m1s --boot
+
+set -euo pipefail
+
+# Check if hostname argument is provided
+if [ $# -lt 1 ]; then
+  echo "Usage: nh-remote <hostname> [extra-args...]"
+  echo "Example: nh-remote m1s"
+  exit 1
+fi
+
+HOST="$1"
+shift
+
+# Ensure NH_PRIVATE and NH_FLAKE are set
+if [ -z "${NH_PRIVATE:-}" ]; then
+  echo "Error: NH_PRIVATE environment variable is not set."
+  exit 1
+fi
+if [ -z "${NH_FLAKE:-}" ]; then
+  echo "Error: NH_FLAKE environment variable is not set."
+  exit 1
+fi
+
+# Retrieve host IP from system-info.nix using nix eval
+echo "Resolving IP for host '$HOST'..."
+IP=$(nix eval --raw --impure --expr "(import ${NH_PRIVATE}/system-info.nix { lib = (import <nixpkgs> {}).lib; usersInfo = {}; }).${HOST}.hostIP" 2>/dev/null || true)
+
+if [ -z "$IP" ]; then
+  echo "Error: Could not resolve IP for host '$HOST' from ${NH_PRIVATE}/system-info.nix."
+  exit 1
+fi
+
+# Parse optional action parameter (switch, boot, test, build)
+ACTION="switch"
+EXTRA_ARGS=()
+
+for arg in "$@"; do
+  case "$arg" in
+    --boot|boot)
+      ACTION="boot"
+      ;;
+    --test|test)
+      ACTION="test"
+      ;;
+    --build|build)
+      ACTION="build"
+      ;;
+    --switch|switch)
+      ACTION="switch"
+      ;;
+    *)
+      EXTRA_ARGS+=("$arg")
+      ;;
+  esac
+done
+
+# Execute nh os
+exec nh os "$ACTION" -H "$HOST" --target-host "admin@$IP" --elevation-strategy passwordless -- --override-input nix-private "path:$NH_PRIVATE" "${EXTRA_ARGS[@]}"
+

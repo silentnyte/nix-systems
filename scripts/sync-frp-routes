@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+#
+# Hot-reload Traefik TCP dynamic routes on a FRP server host (e.g. VPS)
+# by scraping FRP client proxy domains from one or more source hosts (e.g. m1s, nixos-pveVM)
+# using getRemoteFrpConfig without performing a full NixOS system rebuild.
+#
+# Usage:
+#   sync-frp-routes <host> <sourceHosts...>
+#
+# Examples:
+#   sync-frp-routes vps m1s
+#   sync-frp-routes vps m1s nixos-pveVM
+#
+
+set -euo pipefail
+
+show_help() {
+  cat <<EOF
+Usage: sync-frp-routes [--dry-run] <host> <sourceHosts...>
+
+Generates and hot-reloads Traefik dynamic routing on <host>
+by scraping customDomains from frpc proxies configured on <sourceHosts...>.
+
+Arguments:
+  <host>             Proxy host running Traefik/FRPS to update (e.g. vps)
+  <sourceHosts...>   Source host(s) running frpc to scrape (e.g. m1s, nixos-pveVM),
+                     matching the sourceHosts parameter in getRemoteFrpConfig
+
+Options:
+  -n, --dry-run      Evaluate and display the generated 10-frp-routes.yml without
+                     pushing it to <host>
+
+Environment overrides:
+  SSH_USER           SSH user to connect as (default: admin)
+  PLATFORM_DIR       Base directory of nix-platform (default: /persist/storage/nix-platform)
+  NH_FLAKE           Flake directory (default: \$PLATFORM_DIR/nix-system-config)
+  NH_PRIVATE         Private flake directory (default: \$PLATFORM_DIR/nix-private)
+
+Examples:
+  sync-frp-routes vps m1s
+  sync-frp-routes vps m1s nixos-pveVM
+  sync-frp-routes --dry-run vps m1s nixos-pveVM
+EOF
+}
+
+DRY_RUN=false
+POSITIONAL=()
+
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run|-n)
+      DRY_RUN=true
+      ;;
+    --help|-h)
+      show_help
+      exit 0
+      ;;
+    *)
+      POSITIONAL+=("$arg")
+      ;;
+  esac
+done
+
+if [ ${#POSITIONAL[@]} -lt 2 ]; then
+  show_help
+  exit 1
+fi
+
+HOST="${POSITIONAL[0]}"
+SOURCE_HOSTS=("${POSITIONAL[@]:1}")
+
+PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
+NH_FLAKE="${NH_FLAKE:-${PLATFORM_DIR}/nix-system-config}"
+NH_PRIVATE="${NH_PRIVATE:-${PLATFORM_DIR}/nix-private}"
+SSH_USER="${SSH_USER:-admin}"
+REMOTE_CONFIG_PATH="/persist/storage/home/vops/stacks/config/traefik/conf.d/10-frp-routes.yml"
+
+# Resolve target host IP
+echo "→ Resolving IP for host '$HOST'..."
+HOST_IP=$(nix eval --raw --impure --expr "(import ${NH_PRIVATE}/system-info.nix { lib = (import <nixpkgs> {}).lib; usersInfo = {}; }).${HOST}.hostIP" 2>/dev/null || true)
+
+if [ -z "$HOST_IP" ]; then
+  echo "Error: Could not resolve IP for host '$HOST' from ${NH_PRIVATE}/system-info.nix"
+  exit 1
+fi
+
+echo "  Proxy host: ${HOST} (${HOST_IP})"
+echo "  sourceHosts: ${SOURCE_HOSTS[*]}"
+if [ "$DRY_RUN" = true ]; then
+  echo "  Mode: DRY RUN (will not push to remote)"
+fi
+
+# Format Nix string list for sourceHosts
+NIX_SOURCE_HOSTS="[ $(printf '"%s" ' "${SOURCE_HOSTS[@]}") ]"
+
+echo "→ Evaluating FRP TCP passthrough routes via getRemoteFrpConfig..."
+NIX_EXPR="
+let
+  flake = builtins.getFlake \"${NH_FLAKE}\";
+  lib = flake.inputs.nixpkgs.lib;
+  pkgs = flake.inputs.nixpkgs.legacyPackages.\${builtins.currentSystem};
+  yaml = pkgs.formats.yaml {};
+  myLib = (import \"${NH_FLAKE}/lib\" lib pkgs).myLib;
+
+  hostHM = flake.outputs.nixosConfigurations.${HOST}.config.home-manager.users.vops;
+  traefikCfg = hostHM.hmStacks.traefik;
+  frpsCfg = hostHM.hmStacks.frps;
+
+  remoteFrpConfig = myLib.getRemoteFrpConfig {
+    outputs = flake.outputs;
+    sourceHosts = ${NIX_SOURCE_HOSTS};
+  };
+
+  domains = remoteFrpConfig.domains;
+
+  rule = lib.concatMapStringsSep \" || \" (d: \"HostSNI(\`\${d}\`)\") domains;
+  serverAddress =
+    if (frpsCfg.useHostNetwork or false)
+    then \"host.containers.internal\"
+    else \"frps\";
+in
+  pkgs.writeText \"10-frp-routes.yml\" ''
+tcp:
+  routers:
+    frps-passthrough:
+      rule: \"\${rule}\"
+      service: \"frps-passthrough\"
+      entryPoints:
+        - \"websecure\"
+      tls:
+        passthrough: true
+  services:
+    frps-passthrough:
+      loadBalancer:
+        servers:
+          - address: \"\${serverAddress}:\${toString frpsCfg.vhostHTTPSPort}\"
+''
+"
+
+CONFIG_OUT=$(nix build --impure --expr "$NIX_EXPR" \
+  --override-input nix-private "path:${NH_PRIVATE}" \
+  --no-link --print-out-paths)
+
+if [ -z "$CONFIG_OUT" ] || [ ! -f "$CONFIG_OUT" ]; then
+  echo "Error: Failed to generate FRP routing configuration."
+  exit 1
+fi
+
+echo "→ Generated: $CONFIG_OUT"
+
+if [ "$DRY_RUN" = true ]; then
+  echo ""
+  echo "=== [DRY RUN] Generated 10-frp-routes.yml ==="
+  cat "$CONFIG_OUT"
+  echo "============================================="
+  echo ""
+  echo "✓ Dry run complete. No files were written to ${HOST}."
+  exit 0
+fi
+
+echo "→ Pushing 10-frp-routes.yml to ${HOST} (${HOST_IP})..."
+cat "$CONFIG_OUT" | ssh "${SSH_USER}@${HOST_IP}" "sudo mkdir -p \$(dirname ${REMOTE_CONFIG_PATH}) && sudo tee ${REMOTE_CONFIG_PATH} > /dev/null && sudo chown -R 1000:100 \$(dirname ${REMOTE_CONFIG_PATH})"
+
+echo "✓ Successfully deployed FRP routes to ${HOST}! Traefik inotify watcher will hot-reload automatically."
