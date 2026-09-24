@@ -8,14 +8,13 @@ lib: pkgs: {
       ];
 
     # Read subdirectories containing a default.nix file
-    readSubdirs = basePath: let
-      dirs = builtins.attrNames (
-        attrsets.filterAttrs (_name: type: type == "directory") (builtins.readDir basePath)
-      );
-      dirPaths = map (d: basePath + "/${d}") dirs;
-      validDirs = builtins.filter (d: builtins.pathExists (d + "/default.nix")) dirPaths;
-    in
-      validDirs;
+    readSubdirs = basePath:
+      builtins.concatMap (
+        name:
+          if builtins.pathExists (basePath + "/${name}/default.nix")
+          then [(basePath + "/${name}")]
+          else []
+      ) (builtins.attrNames (builtins.readDir basePath));
 
     # Recursively merge a list of attribute sets
     recursiveMerge = attrList: let
