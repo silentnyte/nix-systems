@@ -2,7 +2,7 @@
 
 The central NixOS system configuration repository. This ties together the custom system modules, Home Manager configurations, and container stacks into functional machine deployments.
 
-See the [nix-platform README](../nix-platform/README.md) for how this fits into the overall system.
+See the [nix-platform README](../README.md) for how this fits into the overall system.
 
 ---
 
@@ -22,74 +22,71 @@ See the [nix-platform README](../nix-platform/README.md) for how this fits into 
 
 ## Workspace System Topology
 
-The deployment architecture consists of four active hosts, each serving a specific role:
+The deployment architecture consists of dedicated host profiles declared under `systems/`:
 
-1. **vps** (`192.0.2.10`): Public-facing ingress. Runs Traefik and the Pangolin identity-based access gateway. Pangolin tunnel provides application access (Immich, Home Assistant, Vaultwarden). WireGuard tunnel provides system service access (authelia, crowdsec, observe).
-2. **m1s** (`192.0.2.10`): Lightweight DNS resolver and SSO authentication node. Runs Blocky DNS, Authelia SSO, and LLDAP directory services alongside core apps (Forgejo, Home Assistant, Immich, Vaultwarden).
-3. **nixos-pveVM** (`192.0.2.10`): Metrics collection, log aggregation, and observability node. Runs Prometheus, Loki, Grafana, Alertmanager, and Jellyfin.
-4. **wsl** (`127.0.0.1`): Local WSL machine for build and testing.
+1. **vps** (`100.64.0.3`): Public edge ingress and VPN control plane. Runs Traefik ingress proxy and Headscale mesh coordination server.
+2. **m1s** (`100.64.0.1`): Core identity, internal DNS, and developer services (Hardkernel ODROID-M1S, aarch64). Runs Blocky DNS, Authelia SSO, LLDAP directory services, Forgejo git, and Ntfy.
+3. **nixos-pveVM** (`100.64.0.2`): Metrics collection, log aggregation, and media streaming (Proxmox x86_64 VM). Runs Prometheus, Loki, OpenObserve, Grafana, Gatus, Homepage, and Jellyfin.
+4. **nixos-pc**: Personal desktop workstation configuration.
+5. **rpi**: Low-power Raspberry Pi appliance host.
+6. **wsl** (`127.0.0.1`): Local Windows Subsystem for Linux workstation for testing and builds.
 
 ### Networking & Data Flow Diagram
 
 ```mermaid
 flowchart TD
-    subgraph vps["vps (192.0.2.10) — public ingress"]
-        alloy_vps["Alloy Telemetry Collector"]
-        traefik_vps["Traefik Ingress"]
-        pangolin["Pangolin Access Gateway"]
-        wg_vps["WireGuard (10.0.0.1)"]
+    subgraph vps["vps (100.64.0.3) — Edge Ingress & Control Plane"]
+        traefik_vps["Traefik Edge Ingress"]
+        headscale["Headscale Control Plane"]
+        alloy_vps["Alloy Telemetry"]
+        crowdsec_vps["CrowdSec"]
     end
 
-    subgraph m1s["m1s (192.0.2.10) — DNS & auth"]
-        alloy_m1s["Alloy Telemetry Collector"]
+    subgraph m1s["m1s (100.64.0.1) — DNS, Identity & Apps"]
         blocky["Blocky DNS Resolver"]
-        authelia["Authelia SSO (auth.example.com)"]
-        lldap["LLDAP User Directory"]
-        ntfy["Ntfy"]
-        newt["Newt"]
-        ha["HomeAssitant"]
-        immich["Immich"]
-        vaultwarden["Vaultwarden"]
-        wg_m1s["WireGuard (10.0.0.2)"]
+        authelia["Authelia SSO"]
+        lldap["LLDAP Directory"]
+        forgejo["Forgejo Git"]
+        ntfy["Ntfy Alerts"]
+        alloy_m1s["Alloy Telemetry"]
     end
 
-    subgraph pveVM["pveVM (192.0.2.10) — metrics & observability"]
-        alloy_pveVM["Alloy Telemetry Collector"]
-        loki["Loki (Logs)"]
+    subgraph pveVM["nixos-pveVM (100.64.0.2) — Observability & Media"]
         prometheus["Prometheus (Metrics)"]
+        loki["Loki (Logs)"]
+        openobserve["OpenObserve Telemetry"]
         grafana["Grafana Dashboards"]
-        alertmanager["Alertmanager"]
-        jellyfin["Jellyfin"]
-        wg_pveVM["WireGuard (10.0.0.3)"]
+        gatus["Gatus Status Engine"]
+        homepage["Homepage Dashboard"]
+        jellyfin["Jellyfin Media"]
+        alloy_pveVM["Alloy Telemetry"]
     end
 
-    internet(("Internet")) -->|HTTPS| traefik_vps
-    traefik_vps -->|routes traffic| pangolin
-    pangolin -->|Tunnel| newt
-    alloy_vps -->|logs-metrics| wg_vps
-    wg_vps <-->|Auth Tunnel| wg_m1s
-    wg_vps -->|Observe Tunnel| wg_pveVM
+    internet(("Internet Clients")) -->|HTTPS 443| traefik_vps
+    headscale -. "Coordinates Mesh" .-> m1s
+    headscale -. "Coordinates Mesh" .-> pveVM
 
-    %% DNS and Auth
-    m1s -. "DNS resolution (Blocky)" .-> pveVM
-    pveVM <-->|auth| authelia
-    authelia -->|query users| lldap
-    wg_m1s <-->|auth| authelia
-    alloy_m1s -->|logs| loki
-    alloy_m1s -->|metrics| prometheus
-    newt --> ha
-    newt --> immich
-    newt --> vaultwarden
+    %% Inter-node Mesh Routing
+    traefik_vps <-->|Tailscale Mesh 100.64.0.0/10| m1s
+    traefik_vps <-->|Tailscale Mesh 100.64.0.0/10| pveVM
+
+    %% Identity & DNS
+    pveVM <-->|OIDC Auth / LDAP| authelia
+    authelia -->|User Directory| lldap
+    pveVM -. "DNS queries" .-> blocky
+    vps -. "DNS queries" .-> blocky
 
     %% Telemetry Collection
-    alloy_pveVM -->|logs| loki
-    alloy_pveVM -->|metrics| prometheus
-    wg_pveVM -->|logs| loki
-    wg_pveVM -->|metrics| prometheus
-    grafana -->|queries| prometheus
-    grafana -->|queries| loki
-    grafana --> alertmanager
-    alertmanager -->|alert dispatch| ntfy
+    alloy_vps -->|Metrics & Logs| prometheus
+    alloy_vps -->|Logs| loki
+    alloy_m1s -->|Metrics| prometheus
+    alloy_m1s -->|Logs| loki
+    alloy_pveVM -->|Metrics & Logs| prometheus
+    alloy_pveVM -->|Logs| loki
+
+    grafana -->|Queries| prometheus
+    grafana -->|Queries| loki
+    gatus -->|Probes| traefik_vps
 ```
 
 ---
@@ -99,11 +96,12 @@ flowchart TD
 Secret safety follows a strict architectural contract:
 1. **No hard-coded secrets**: Secret files are sops-encrypted YAMLs under `secrets/`.
 2. **Receiving options only**: Leaf repositories (`nix-quadlet-stacks`, `nix-system-modules`) define option inputs of type `types.path` (e.g. `cfg.dbPassword`) to receive secret paths. They never declare or import secrets themselves.
-3. **Explicit binding**: The `stacks-<user>.nix` file (e.g. [systems/m1s/stacks-vops.nix](file:///persist/storage/nix-platform/nix-system-config/systems/m1s/stacks-vops.nix)) binds decrypted SOPS paths to container modules:
+3. **Explicit binding**: The `stacks-<user>.nix` file (e.g. [systems/m1s/stacks-vops.nix](systems/m1s/stacks-vops.nix)) binds decrypted SOPS paths to container modules:
    ```nix
-   hmStacks.immich = {
+   hmStacks.forgejo = {
      enable = true;
-     dbPassword = config.sops.secrets."immich/db_password".path;
+     dbPassword = config.sops.secrets."forgejo/db_password".path;
+     secretKey = config.sops.secrets."forgejo/secret_key".path;
    };
    ```
 4. **Secret mapping**: `nix-quadlet-stacks` uses `stack-secrets` to provision native Podman secrets from these bound paths (see the [template secrets documentation](../nix-quadlet-stacks/quadlet-stacks/template/README.md#2-stack-secrets) for details).
