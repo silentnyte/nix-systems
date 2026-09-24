@@ -9,7 +9,7 @@
 #
 # Directory Layout Created:
 #   $DEST_DIR/<host>/
-#   ├── _faults.log       # All high-priority errors & panics (priority 0..3: err, crit, alert, emerg)
+#   ├── _faults.log       # Optional: High-priority errors & panics (priority 0..3, via --faults)
 #   ├── _host.log         # System services & kernel logs (journalctl --system)
 #   ├── _all.log          # Complete raw interleaved machine journal
 #   ├── authelia.log      # Individual container log
@@ -37,15 +37,20 @@ Usage: pull-logs <host|all> [options] [journalctl-args...]
 
 Modes:
   1. Full Host Dump (default):
-     Dumps _faults.log, _host.log, _all.log, and individual logs for all containers and pods
-     into \$DEST_DIR/<host>/
+     Dumps _host.log, _all.log, and individual logs for all containers and pods
+     into $DEST_DIR/<host>/ (use --faults to also pull _faults.log)
 
   2. Specific Service Pull (-u <service> or --unit <service>):
      Pulls and displays logs for a specific container/service (user or system unit).
-     Saves output to \$DEST_DIR/<host>/<service>.log and prints to screen.
+     Saves output to $DEST_DIR/<host>/<service>.log and prints to screen.
 
   3. Live Streaming (-f or --follow):
      Interactive real-time journalctl stream for a host or service.
+
+Options:
+  --faults       Include _faults.log (priority <= 3: emerg, alert, crit, err)
+  -u, --unit     Pull and display logs for a specific service or container
+  -f, --follow   Interactive real-time journalctl stream
 
 Hosts:
   m1s, nixos-pveVM (or pve), vps, all
@@ -111,11 +116,15 @@ resolve_ip() {
 
 # Check for flags, units, and normalize journalctl timestamps (e.g. --since "5m" -> --since "-5m")
 IS_FOLLOW=false
+WITH_FAULTS=false
 SPECIFIED_UNITS=()
 EXTRA_JOURNAL_ARGS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --faults)
+      WITH_FAULTS=true
+      ;;
     -u|--unit)
       if [ $# -gt 1 ]; then
         shift
@@ -263,14 +272,18 @@ REMOTE_UNIT_SCRIPT
   rm -f "$host_dir"/*.log
   echo "Fetching all logs from $host ($ip) [journalctl ${EXTRA_JOURNAL_ARGS[*]}]..."
 
-  if ssh "$SSH_USER@$ip" bash -s -- "${EXTRA_JOURNAL_ARGS[@]}" << 'REMOTE_SCRIPT' | tar --warning=no-timestamp -xzf - -C "$host_dir"
+  if ssh "$SSH_USER@$ip" bash -s -- "$WITH_FAULTS" "${EXTRA_JOURNAL_ARGS[@]}" << 'REMOTE_SCRIPT' | tar --warning=no-timestamp -xzf - -C "$host_dir"
     set -euo pipefail
+    WITH_FAULTS="$1"
+    shift
     EXTRA_ARGS=("$@")
     TMP_DIR=$(mktemp -d /tmp/pull-logs.XXXXXX)
     trap 'rm -rf "$TMP_DIR"' EXIT
 
-    # 1. Grouped Host Faults & System Errors (priority <= 3: emerg, alert, crit, err)
-    journalctl -p 3 "${EXTRA_ARGS[@]}" --no-pager > "$TMP_DIR/_faults.log" 2>&1 || true
+    # 1. Grouped Host Faults & System Errors (only if requested)
+    if [ "$WITH_FAULTS" = "true" ]; then
+      journalctl -p 3 "${EXTRA_ARGS[@]}" --no-pager > "$TMP_DIR/_faults.log" 2>&1 || true
+    fi
 
     # 2. Kernel and System-Level Services (sshd, network, storage mounts, systemd)
     journalctl --system "${EXTRA_ARGS[@]}" --no-pager > "$TMP_DIR/_host.log" 2>&1 || true
@@ -300,13 +313,15 @@ REMOTE_SCRIPT
   then
     local total_files
     total_files=$(find "$host_dir" -maxdepth 1 -name "*.log" | wc -l | tr -d ' ')
-    local fault_lines
-    fault_lines=$(wc -l < "$host_dir/_faults.log" | tr -d ' ')
     echo "  -> Saved $total_files log files to: $host_dir/"
-    if [ "$fault_lines" -gt 0 ]; then
-      echo "  -> [!] Host & Container Faults detected: $fault_lines lines in _faults.log"
-    else
-      echo "  -> [✓] Zero faults reported in _faults.log"
+    if [ "$WITH_FAULTS" = "true" ] && [ -f "$host_dir/_faults.log" ]; then
+      local fault_lines
+      fault_lines=$(wc -l < "$host_dir/_faults.log" | tr -d ' ')
+      if [ "$fault_lines" -gt 0 ]; then
+        echo "  -> [!] Host & Container Faults detected: $fault_lines lines in _faults.log"
+      else
+        echo "  -> [✓] Zero faults reported in _faults.log"
+      fi
     fi
   else
     echo "  -> Failed to pull logs from $host ($ip)" >&2
