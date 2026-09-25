@@ -21,6 +21,10 @@ jobs:
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Check Formatting (alejandra)
         run: nix fmt -- --check .
+      - name: Check Dead Code (deadnix)
+        run: nix run nixpkgs#deadnix -- -f -L --exclude .git .
+      - name: Lint Anti-patterns (statix)
+        run: nix run nixpkgs#statix -- check --config ./statix.toml .
 
   check-flake:
     name: Flake Check

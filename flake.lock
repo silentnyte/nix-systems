@@ -95,6 +95,7 @@
     },
     "hm-modules": {
       "inputs": {
+        "home-manager": "home-manager",
         "nixpkgs": [
           "nixpkgs"
         ],
@@ -103,8 +104,8 @@
         "quadlet-nix": "quadlet-nix"
       },
       "locked": {
-        "lastModified": 1790123478,
-        "narHash": "sha256-VQbL5uTuy3NP+c8nsv9/5K1UTOzUv/0bDorG5a9fNHU=",
+        "lastModified": 1790344088,
+        "narHash": "sha256-aNswikvpfgcHcLGR8g+KK/i3ThLsV69wTffaTdFCKyM=",
         "path": "/persist/storage/nix-platform/hm-modules",
         "type": "path"
       },
@@ -116,6 +117,7 @@
     "home-manager": {
       "inputs": {
         "nixpkgs": [
+          "hm-modules",
           "nixpkgs"
         ]
       },
@@ -137,6 +139,27 @@
     "home-manager_2": {
       "inputs": {
         "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1779506708,
+        "narHash": "sha256-QOD/CNm196nCJRheux/URi4/HE66fthdOMqCJoPP1Y0=",
+        "owner": "nix-community",
+        "repo": "home-manager",
+        "rev": "3ee51fbdac8c8bdfe1e7e1fcaba6520a563f394f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "ref": "release-25.11",
+        "repo": "home-manager",
+        "type": "github"
+      }
+    },
+    "home-manager_3": {
+      "inputs": {
+        "nixpkgs": [
           "impermanence",
           "nixpkgs"
         ]
@@ -155,7 +178,29 @@
         "type": "github"
       }
     },
-    "home-manager_3": {
+    "home-manager_4": {
+      "inputs": {
+        "nixpkgs": [
+          "nix-quadlet-stacks",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1779506708,
+        "narHash": "sha256-QOD/CNm196nCJRheux/URi4/HE66fthdOMqCJoPP1Y0=",
+        "owner": "nix-community",
+        "repo": "home-manager",
+        "rev": "3ee51fbdac8c8bdfe1e7e1fcaba6520a563f394f",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "ref": "release-25.11",
+        "repo": "home-manager",
+        "type": "github"
+      }
+    },
+    "home-manager_5": {
       "inputs": {
         "nixpkgs": [
           "nix-system-modules",
@@ -179,7 +224,7 @@
     },
     "impermanence": {
       "inputs": {
-        "home-manager": "home-manager_2",
+        "home-manager": "home-manager_3",
         "nixpkgs": "nixpkgs"
       },
       "locked": {
@@ -198,7 +243,7 @@
     },
     "impermanence_2": {
       "inputs": {
-        "home-manager": "home-manager_3",
+        "home-manager": "home-manager_5",
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
@@ -256,8 +301,8 @@
     "nix-private": {
       "flake": false,
       "locked": {
-        "lastModified": 1790123332,
-        "narHash": "sha256-Yi8AnH5uWDdnRBTvYV8xGz65vcwMlQTRPG+0nzgwgN4=",
+        "lastModified": 1790343940,
+        "narHash": "sha256-RLe5Vez8vk2EeIR5IW1rRC1B5M9JVtFwaWCTG2QHdXg=",
         "path": "/persist/storage/nix-platform/nix-private",
         "type": "path"
       },
@@ -268,14 +313,15 @@
     },
     "nix-quadlet-stacks": {
       "inputs": {
+        "home-manager": "home-manager_4",
         "nixpkgs": [
           "nixpkgs"
         ],
         "quadlet-nix": "quadlet-nix_2"
       },
       "locked": {
-        "lastModified": 1790123479,
-        "narHash": "sha256-0cZ4KZEzd3Vr8W1t1U/5MP4zcSQKuDhbDAQxhYT3yjE=",
+        "lastModified": 1790344083,
+        "narHash": "sha256-YpOjcaJnQdaZsFWVcWTAStAg1zxnL3wLahYY0//Javc=",
         "path": "/persist/storage/nix-platform/nix-quadlet-stacks",
         "type": "path"
       },
@@ -295,8 +341,8 @@
         "quadlet-nix": "quadlet-nix_3"
       },
       "locked": {
-        "lastModified": 1790123479,
-        "narHash": "sha256-I4kngbzwWPyqZa4VM4dTL060p6BBVWDhYJhVKLHrRM0=",
+        "lastModified": 1790343955,
+        "narHash": "sha256-j7wvPwzLwJRZVuGoL4C2wii2j6OlZdebRfh4fVf3xKM=",
         "path": "/persist/storage/nix-platform/nix-system-modules",
         "type": "path"
       },
@@ -514,7 +560,7 @@
     "root": {
       "inputs": {
         "hm-modules": "hm-modules",
-        "home-manager": "home-manager",
+        "home-manager": "home-manager_2",
         "impermanence": "impermanence",
         "nix-private": "nix-private",
         "nix-quadlet-stacks": "nix-quadlet-stacks",
