@@ -83,6 +83,7 @@ in {
     gatus = {
       enable = true;
       imageVersion = "v5.36.0";
+      ntfyAdminToken = config.sops.secrets."ntfy/ntfy_admin_token".path;
     };
 
     grafana = {
@@ -119,8 +120,6 @@ in {
       enable = true;
       imageVersion = "3.7.3";
     };
-
-    ntfy.ntfyAdminToken = config.sops.secrets."ntfy/ntfy_admin_token".path;
 
     openobserve = {
       # FIXME(openobserve): cannot enable ntfy and it is overrunning memory
