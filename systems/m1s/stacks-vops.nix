@@ -146,8 +146,8 @@ in {
     };
 
     homeassistant = {
-      enable = false;
-      imageVersion = "2026.7.2";
+      enable = true;
+      imageVersion = "2026.9.3";
     };
 
     homepage = {
@@ -201,8 +201,8 @@ in {
     };
 
     n8n = {
-      enable = false;
-      imageVersion = "2.30.4";
+      enable = true;
+      imageVersion = "2.40.7";
     };
 
     podman-exporter = {
