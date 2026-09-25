@@ -2,7 +2,7 @@
 # Declarative Edge Ingress routing for remote cluster services on VPS.
 # Edit the 'mode' attribute ("public", "private", or "blocked") for each service.
 # Re-running scripts/gen-edge-ingress will preserve your customized modes.
-{...}: {
+_: {
   hmStacks.traefik.edgeIngress = {
     enable = true;
 
