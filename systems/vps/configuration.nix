@@ -36,28 +36,10 @@
       # "nsRestic"
       "nsTailscale"
       "nsVscodeServer"
-      # "nsWireguardHost"
     ])
 
     {
       nsPodman.enableBtrfs = true;
-      # nsWireguardHost = {
-      #   privateKeyFile = config.sops.secrets."wireguard/vps/privateKey".path;
-      #   ips = ["192.0.2.1/24"];
-      #   listenPort = 51842;
-      #   peers = [
-      #     # Link to m1s
-      #     {
-      #       publicKey = "HL2IvYJmfDWs45pMahdu8hmbkYSMX8B5EVIVoMhRUg4=";
-      #       allowedIPs = ["192.0.2.1/32" "192.0.2.1/24"];
-      #     }
-      #     # Telemetry link to nixos-pveVM (Prometheus 9090, Loki 3100)
-      #     {
-      #       publicKey = "mpoc9wZxXQZIqQhXFGT1wneJtGPC8Y4IKfvtGOw0ZXI=";
-      #       allowedIPs = ["192.0.2.1/32" "192.0.2.1/24"];
-      #     }
-      #   ];
-      # };
       nsTailscale = {
         loginServer = "https://hs.${systemInfo.domain}";
         trusted = false;
@@ -110,12 +92,6 @@
         # 51842 # Wireguard
       ];
       extraCommands = ''
-        # Masquerade outbound container traffic over WireGuard so return packets can be routed back into rootless Podman
-        # iptables -t nat -A POSTROUTING -o wg0 -j MASQUERADE
-
-        # Drop any forwarded packets coming from the public interface (ens18) destined for the WireGuard interface (wg0)
-        # iptables -I FORWARD -i ens18 -o wg0 -j DROP
-
         # Drop any forwarded packets coming from the public interface (ens18) destined for private networks
         iptables -I FORWARD -i ens18 -d 10.0.0.0/8 -j DROP
         iptables -I FORWARD -i ens18 -d 172.16.0.0/12 -j DROP
@@ -174,22 +150,11 @@
     };
   };
 
-  # Route auth domain to local Traefik (127.0.0.1) when frps runs on the host network.
-  # This ensures OIDC token verification queries route over WireGuard to Authelia on m1s
-  # instead of hitting public DNS/Cloudflare.
-  # networking.hosts = let
-  #   frpsCfg = config.home-manager.users.vops.hmStacks.frps or {};
-  # in
-  #   lib.mkIf (frpsCfg.enable or false && frpsCfg.useHostNetwork or false) {
-  #     "127.0.0.1" = ["auth.${systemInfo.domain}"];
-
-  # Route hs and auth domains directly to local Traefik (127.0.0.1) on VPS.
-  # This avoids public DNS/Cloudflare CDN proxying Headscale (which breaks Tailscale tunnels)
-  # and allows local services to reach Authelia via Traefik's Tailscale proxy.
+  # Route hs domain directly to local Traefik (127.0.0.1) on VPS.
+  # This avoids public DNS/Cloudflare CDN proxying Headscale (which breaks Tailscale tunnels).
   networking.hosts = {
     "127.0.0.1" = [
       "hs.${systemInfo.domain}"
-      # "auth.${systemInfo.domain}"
     ];
   };
 }

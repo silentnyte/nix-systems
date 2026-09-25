@@ -140,35 +140,6 @@ in {
       };
     };
 
-    frpc = {
-      enable = false;
-      imageVersion = "v0.71.0";
-      serverAddr = "vps.${systemInfo.domain}";
-      oidc = {
-        enable = true;
-        clientSecret = config.sops.secrets."frp-m1s/oidc_client_secret".path;
-        clientSecretHash = config.sops.secrets."frp-m1s/oidc_client_secret_hash".path;
-      };
-      proxies = {
-        vaultwarden = {
-          type = "https";
-          customDomains = [
-            "vault.${systemInfo.domain}"
-          ];
-          localIP = "traefik";
-          localPort = 443;
-        };
-        immich = {
-          type = "https";
-          customDomains = [
-            "photos.${systemInfo.domain}"
-          ];
-          localIP = "traefik";
-          localPort = 443;
-        };
-      };
-    };
-
     gatus = {
       enable = true;
       imageVersion = "v5.36.0";
@@ -234,14 +205,6 @@ in {
       imageVersion = "2.30.4";
     };
 
-    pangolin-newt = {
-      enable = false;
-      imageVersion = "1.16.0";
-      pangolinEndpoint = config.sops.secrets."pangolin-m1s/pangolin_endpoint".path;
-      newtId = config.sops.secrets."pangolin-m1s/newt_id".path;
-      newtSecret = config.sops.secrets."pangolin-m1s/newt_secret".path;
-    };
-
     podman-exporter = {
       enable = true;
       imageVersion = "v1.21.2";
@@ -276,26 +239,6 @@ in {
         clientSecret = config.sops.secrets."vaultwarden/oidc_client_secret".path;
         clientSecretHash = config.sops.secrets."vaultwarden/oidc_client_secret_hash".path;
       };
-    };
-
-    wireguard = {
-      enable = false;
-      imageVersion = "v1.0.20260223";
-      port = null;
-      privateKeyFile = config.sops.secrets."wireguard/m1s/privateKey".path;
-      wgAddress = "192.0.2.1";
-
-      # Tell the local podman network to route VPS traffic into WireGuard
-      routes = ["192.0.2.1/24" "192.0.2.1/24"];
-
-      peers = [
-        {
-          publicKey = config.sops.secrets."wireguard/vps/publicKey".path;
-          endpoint = config.sops.secrets."wireguard/vps/endpoint".path;
-          allowedIPs = "192.0.2.1/32, 192.0.2.1/24";
-          persistentKeepalive = 25;
-        }
-      ];
     };
   };
 }
