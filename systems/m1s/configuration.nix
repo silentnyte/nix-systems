@@ -2,6 +2,7 @@
   pkgs,
   lib,
   systemInfo,
+  # systemsConfig,
   ...
 }: {
   imports = [
@@ -98,6 +99,10 @@
     ];
 
     resolvconf.extraOptions = ["timeout:2"];
+
+    # hosts = {
+    #   "${systemsConfig.vps.hostIP}" = ["hs.${systemInfo.domain}"];
+    # };
 
     interfaces.end0 = {
       useDHCP = true;
