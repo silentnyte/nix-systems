@@ -88,9 +88,7 @@ in {
         defaultclientSecretHash = config.sops.secrets."authelia/default_oidc_client_secret_hash".path;
         inherit (remoteAutheliaConfig) clients;
       };
-      settings = mkDefault {
-        identity_providers.oidc.claims_policies = remoteAutheliaConfig.settings.identity_providers.oidc.claims_policies or {};
-      };
+      settings = mkDefault remoteAutheliaConfig.settings;
     };
 
     blocky = {
