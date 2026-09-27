@@ -45,7 +45,7 @@
       # "nsDisko"
       # "nsNodeExporter"
       "nsPersistence"
-      # "nsPodman"
+      "nsPodman"
       # "nsRestic"
       "nsVscodeServer"
     ])
