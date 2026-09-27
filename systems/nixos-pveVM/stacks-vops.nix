@@ -80,6 +80,17 @@ in {
       imageVersion = "v0.4.2";
     };
 
+    dynacat = {
+      enable = true;
+      imageVersion = "3.0.0";
+      authSecret = config.sops.secrets."dynacat/auth_secret".path;
+      oidc = {
+        enable = true;
+        clientSecret = config.sops.secrets."dynacat/oidc_client_secret".path;
+        clientSecretHash = config.sops.secrets."dynacat/oidc_client_secret_hash".path;
+      };
+    };
+
     gatus = {
       enable = true;
       imageVersion = "v5.36.0";
