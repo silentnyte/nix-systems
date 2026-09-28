@@ -170,4 +170,8 @@
   #   enable = true;
   #   allowReboot = false;
   # };
+
+  # Disable man-db index cache generation to avoid `mandb: whatis parse for ... failed`
+  # warnings and significantly speed up system rebuilds on ARM (ODROID-M1S).
+  documentation.man.generateCaches = false;
 }
