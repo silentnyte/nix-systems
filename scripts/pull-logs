@@ -41,16 +41,16 @@ Modes:
      into $DEST_DIR/<host>/ (use --faults to also pull _faults.log)
 
   2. Specific Service Pull (-u <service> or --unit <service>):
-     Pulls and displays logs for a specific container/service (user or system unit).
-     Saves output to $DEST_DIR/<host>/<service>.log and prints to screen.
+     Pulls logs for a specific container/service (user or system unit).
+     Saves output to $DEST_DIR/<host>/<service>.log.
 
   3. Live Streaming (-f or --follow):
-     Interactive real-time journalctl stream for a host or service.
+     Interactive real-time journalctl stream for a host or service to the terminal.
 
 Options:
   --faults       Include _faults.log (priority <= 3: emerg, alert, crit, err)
-  -u, --unit     Pull and display logs for a specific service or container
-  -f, --follow   Interactive real-time journalctl stream
+  -u, --unit     Pull logs for a specific service or container to file
+  -f, --follow   Interactive real-time journalctl stream (writes to terminal)
 
 Hosts:
   m1s, nixos-pveVM (or pve), vps, all
@@ -60,9 +60,9 @@ Environment overrides:
   SSH_USER       SSH user to connect as (default: vops)
 
 Examples:
-  pull-logs m1s -u authelia                        # Pull & print Authelia logs
+  pull-logs m1s -u authelia                        # Pull Authelia logs to file
   pull-logs m1s -u authelia-pod --boot             # Pull pod logs for current boot
-  pull-logs m1s -u traefik -f                      # Live stream Traefik logs
+  pull-logs m1s -u traefik -f                      # Live stream Traefik logs to terminal
   pull-logs m1s --since "10m"                      # Full dump of last 10m into _logs/m1s/
   pull-logs nixos-pveVM -b                         # Full dump of current boot
   pull-logs all --since "15m"                      # Full dump across all hosts
@@ -259,11 +259,6 @@ REMOTE_UNIT_SCRIPT
       local lines
       lines=$(wc -l < "$target_file" | tr -d ' ')
       echo "  -> Saved $lines lines to: $target_file"
-
-      # Always print log to stdout so the user sees it immediately
-      echo ""
-      cat "$target_file"
-      echo ""
     done
     return 0
   fi
