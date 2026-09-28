@@ -29,6 +29,10 @@ in {
             token: "${config.sops.placeholder."ntfy/ntfy_admin_token"}"
       '';
     };
+
+    "syncstorage-rs-db-url" = {
+      content = "postgres://syncstorage-rs_db_user:${config.sops.placeholder."syncstorage-rs/db_password"}@127.0.0.1:5432/syncstorage-rs";
+    };
   };
 
   # CONFIG: Home-Manager Quadlet-Nix Stacks Configuration
@@ -38,6 +42,15 @@ in {
       imageVersionRedisValkey = "9-alpine3.23";
       authUrl = "https://auth.${systemInfo.domain}";
       ntfyUrl = "https://ntfy.${systemInfo.domain}";
+    };
+
+    actualbudget = {
+      enable = true;
+      oidc = {
+        enable = true;
+        clientSecret = config.sops.secrets."actualbudget/oidc_client_secret".path;
+        clientSecretHash = config.sops.secrets."actualbudget/oidc_client_secret_hash".path;
+      };
     };
 
     alertmanager = {
@@ -180,6 +193,13 @@ in {
     prometheus = {
       enable = true;
       imageVersion = "v3.13.1";
+    };
+
+    syncstorage-rs = {
+      enable = true;
+      masterSecret = config.sops.secrets."syncstorage-rs/master_secret".path;
+      dbPassword = config.sops.secrets."syncstorage-rs/db_password".path;
+      databaseUrl = config.sops.templates."syncstorage-rs-db-url".path;
     };
 
     traefik = {
