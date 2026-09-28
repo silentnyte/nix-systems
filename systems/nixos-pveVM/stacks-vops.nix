@@ -150,9 +150,12 @@ in {
     };
 
     paperless = {
-      enable = false;
-      imageVersion = "v2.20.15";
+      enable = true;
+      enableTika = true;
+      imageVersion = "3.2.1";
       imageVersionFtp = "0.9.2";
+      imageVersionTika = "3.3.1.0";
+      imageVersionGotenberg = "8.37.0";
       secretKey = config.sops.secrets."paperless/secret_key".path;
       dbPassword = config.sops.secrets."paperless/db_password".path;
       adminProvisioning = {
@@ -161,6 +164,11 @@ in {
       ftp = {
         enable = true;
         ftpPassword = config.sops.secrets."paperless/ftp_password".path;
+      };
+      oidc = {
+        enable = true;
+        clientSecret = config.sops.secrets."paperless/oidc_client_secret".path;
+        clientSecretHash = config.sops.secrets."paperless/oidc_client_secret_hash".path;
       };
     };
 
