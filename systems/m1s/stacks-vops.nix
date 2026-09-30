@@ -105,7 +105,7 @@ in {
     crowdsec = {
       enable = true;
       acquis.enable = true;
-      imageVersion = "v1.7.8";
+      imageVersion = "v1.8.1";
       traefikBouncer = {
         enable = true;
         pluginVersion = "v1.5.1";

@@ -38,7 +38,7 @@
     crowdsec = {
       enable = true;
       acquis.enable = true;
-      imageVersion = "v1.7.8";
+      imageVersion = "v1.8.1";
       traefikBouncer = {
         pluginVersion = "v1.5.1";
         clientTrustedIPs = ["127.0.0.1/32" "192.0.2.1/16" "100.64.0.0/10" "172.16.0.0/12" "192.168.0.0/16"]; # Exclude 192.168.0.0/16 for testing
