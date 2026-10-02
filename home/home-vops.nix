@@ -10,6 +10,7 @@
   # CONFIG: Enable Home-Manager Modules
   hmModules = lib.myLib.enableModules [
     "hmDbBackup"
+    "hmHousekeeping"
     "hmNeoVim"
     "hmShells"
     "hmQuadletNix"
