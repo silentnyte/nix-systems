@@ -81,7 +81,7 @@ else
 fi
 
 # Infrastructure stacks that should never be proxied as public edge web applications
-IGNORED_STACKS=("traefik" "alloy" "podman-exporter" "docker-socket-proxy" "crowdsec" "wireguard" "frps" "frpc" "common")
+IGNORED_STACKS=("traefik" "alloy" "podman-exporter" "socket-proxy" "crowdsec" "wireguard" "frps" "frpc" "common")
 
 is_ignored() {
   local item="$1"
@@ -108,7 +108,7 @@ DISCOVERED_SERVICES="{}"
 for host in "${TARGET_HOSTS[@]}"; do
   echo "  Evaluating enabled traefik-ext containers on ${host}..."
   CONTAINERS_JSON=$(nix eval --json "${NH_FLAKE}#nixosConfigurations.${host}.config.home-manager.users.vops.virtualisation.quadlet.containers" \
-    --apply 'containers: builtins.listToAttrs (builtins.concatMap (name: let c = containers.${name}; cleanName = builtins.replaceStrings ["-main"] [""] name; in if (c.traefik-ext.enable or false) && !(builtins.elem cleanName ["alloy" "crowdsec" "traefik" "podman-exporter" "docker-socket-proxy"]) then [{ name = cleanName; value = { subdomain = c.traefik-ext.subdomain or cleanName; }; }] else []) (builtins.attrNames containers))' \
+    --apply 'containers: builtins.listToAttrs (builtins.concatMap (name: let c = containers.${name}; cleanName = builtins.replaceStrings ["-main"] [""] name; in if (c.traefik-ext.enable or false) && !(builtins.elem cleanName ["alloy" "crowdsec" "traefik" "podman-exporter" "socket-proxy"]) then [{ name = cleanName; value = { subdomain = c.traefik-ext.subdomain or cleanName; }; }] else []) (builtins.attrNames containers))' \
     --override-input nix-private "path:${NH_PRIVATE}" 2>/dev/null || echo "{}")
 
   if [ "$CONTAINERS_JSON" != "{}" ]; then

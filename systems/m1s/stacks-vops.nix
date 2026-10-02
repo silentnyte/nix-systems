@@ -116,11 +116,6 @@ in {
       agentPassword = config.sops.secrets."crowdsec/agent_password".path;
     };
 
-    docker-socket-proxy = {
-      enable = true;
-      imageVersion = "v0.4.2";
-    };
-
     forgejo = {
       enable = true;
       imageVersion = "15.0.4-rootless";
@@ -221,6 +216,11 @@ in {
     podman-exporter = {
       enable = true;
       imageVersion = "v1.21.2";
+    };
+
+    socket-proxy = {
+      enable = true;
+      imageVersion = "1.13.1";
     };
 
     traefik = {

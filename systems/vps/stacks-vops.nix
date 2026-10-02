@@ -55,11 +55,6 @@
       # };
     };
 
-    docker-socket-proxy = {
-      enable = true;
-      imageVersion = "v0.4.2";
-    };
-
     headscale = {
       enable = true;
       imageVersion = "v0.29.3";
@@ -73,6 +68,11 @@
     podman-exporter = {
       enable = true;
       imageVersion = "v1.21.2";
+    };
+
+    socket-proxy = {
+      enable = true;
+      imageVersion = "1.13.1";
     };
 
     traefik = {

@@ -88,11 +88,6 @@ in {
       };
     };
 
-    docker-socket-proxy = {
-      enable = true;
-      imageVersion = "v0.4.2";
-    };
-
     dynacat = {
       enable = true;
       imageVersion = "3.0.0";
@@ -193,6 +188,11 @@ in {
     prometheus = {
       enable = true;
       imageVersion = "v3.13.1";
+    };
+
+    socket-proxy = {
+      enable = true;
+      imageVersion = "1.13.1";
     };
 
     syncstorage-rs = {
