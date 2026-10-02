@@ -37,6 +37,7 @@
       # it relies on nsPodman and the setuid helper binary newuidmap (and newgidmap) on the host system
       # "nsBtrbkSnapshots"
       "nsNodeExporter"
+      "nsOomd"
       "nsPersistence"
       "nsPodman"
       # "nsRestic"

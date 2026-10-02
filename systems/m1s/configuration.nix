@@ -64,6 +64,7 @@
       "nsBluetooth"
       "nsBtrbkSnapshots"
       "nsNodeExporter"
+      "nsOomd"
       "nsPersistence"
       "nsPodman"
       # "nsRestic"
