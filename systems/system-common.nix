@@ -28,9 +28,12 @@
     avahi = {
       enable = true;
       nssmdns4 = true;
+      openFirewall = true;
       publish = {
         enable = true;
         addresses = true;
+        # workstation = true;  # Allows device discovery
+        # userServices = true; # Allows daemons (Samba, CUPS, etc.) to advertise over mDNS
       };
     };
 
