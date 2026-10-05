@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+#
+# validate-stack-permissions
+#
+# Inspects and validates container permissions and file ownership across hosts
+# and during CI builds.
+#
+# Modes:
+#   1. Remote/Live Inspection:
+#      Queries running rootless Podman containers on local or remote hosts via SSH.
+#      Outputs container UID, host process mapping (podman top), and mount ownership.
+#
+#   2. Host Filesystem Audit (--audit-dirs):
+#      Scans stack storage directories for files not owned by 1000:100.
+#      Returns exit code 1 if unauthorized ownership is detected.
+#
+#   3. Static Quadlet CI Linting (--lint-quadlets <path>):
+#      Statically validates rendered .container and .pod files (e.g., from Home Manager
+#      activationPackage in CI) for permission anti-patterns:
+#        - Keep-id pods missing :rw,U on database volumes
+#        - Keep-id containers missing User=1000:100
+#        - Environment UID/GID mismatches without keep-id
+#
+# Usage:
+#   ./validate-stack-permissions                               # Inspect local running containers
+#   ./validate-stack-permissions <host1> [host2...]           # Inspect remote containers via SSH
+#   ./validate-stack-permissions --audit-dirs [dir1 dir2...]   # Audit host storage permissions
+#   ./validate-stack-permissions --lint-quadlets <dir>         # CI linting on rendered Quadlet files
+#
+
+set -euo pipefail
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+BOLD='\033[1m'
+NC='\033[0m' # No Color
+
+# -----------------------------------------------------------------------------
+# Mode 1: Static Quadlet Linting (for CI)
+# -----------------------------------------------------------------------------
+lint_quadlets() {
+  local target_dir="$1"
+  local errors=0
+  local warnings=0
+
+  echo -e "${BOLD}${BLUE}=== Linting Quadlet Files in: ${target_dir} ===${NC}\n"
+
+  if [ ! -d "$target_dir" ]; then
+    echo -e "${RED}[ERROR] Directory does not exist: ${target_dir}${NC}"
+    exit 1
+  fi
+
+  # Find all .container and .pod files
+  local container_files
+  container_files=$(find "$target_dir" -type f -name "*.container")
+  local pod_files
+  pod_files=$(find "$target_dir" -type f -name "*.pod")
+
+  # 1. Check keep-id pods for child database containers missing :rw,U
+  for p in $pod_files; do
+    local pod_name
+    pod_name=$(basename "$p" .pod)
+    local pod_has_keep_id=0
+
+    if grep -qE "^Userns=keep-id" "$p" 2>/dev/null; then
+      pod_has_keep_id=1
+    fi
+
+    if [ "$pod_has_keep_id" -eq 1 ]; then
+      # Check all containers belonging to this pod
+      for c in $container_files; do
+        if grep -qE "^Pod=.*${pod_name}" "$c" 2>/dev/null; then
+          local c_name
+          c_name=$(basename "$c" .container)
+          local image
+          image=$(grep -E "^Image=" "$c" | head -n1 | cut -d'=' -f2- || true)
+
+          # If container is postgres, valkey, or redis
+          if [[ "$image" =~ (postgres|valkey|redis) ]] || [[ "$c_name" =~ (db|redis|valkey) ]]; then
+            # Check Volume mounts for persistent data
+            while read -r vol_line; do
+              local vol
+              vol=$(echo "$vol_line" | cut -d'=' -f2-)
+              # If volume mounts into /var/lib/postgresql or /data
+              if [[ "$vol" =~ (/var/lib/postgresql|/data) ]]; then
+                if [[ ! "$vol" =~ (,U|:U) ]]; then
+                  echo -e "${RED}[FAIL]${NC} Pod '${pod_name}' uses keep-id, but database container '${c_name}' has persistent volume without ':rw,U':"
+                  echo -e "       File: $c"
+                  echo -e "       Mount: $vol"
+                  ((errors++))
+                fi
+              fi
+            done < <(grep -E "^Volume=" "$c" || true)
+          fi
+        fi
+      done
+    fi
+  done
+
+  # 2. Check for containers setting UID/GID in environments without keep-id (e.g. Crowdsec bug)
+  for c in $container_files; do
+    local c_name
+    c_name=$(basename "$c" .container)
+    local has_uid_env=0
+    local has_keep_id=0
+
+    if grep -qE "Environment=.*UID=1000" "$c" 2>/dev/null; then
+      has_uid_env=1
+    fi
+
+    if grep -qE "^Userns=keep-id" "$c" 2>/dev/null; then
+      has_keep_id=1
+    fi
+
+    # Also check if it's in a keep-id pod
+    local pod_ref
+    pod_ref=$(grep -E "^Pod=" "$c" 2>/dev/null | head -n1 | cut -d'=' -f2- || true)
+    if [ -n "$pod_ref" ]; then
+      local pod_path
+      pod_path=$(find "$target_dir" -type f -name "${pod_ref}" -o -name "${pod_ref}.pod" | head -n1 || true)
+      if [ -n "$pod_path" ] && grep -qE "^Userns=keep-id" "$pod_path" 2>/dev/null; then
+        has_keep_id=1
+      fi
+    fi
+
+    if [ "$has_uid_env" -eq 1 ] && [ "$has_keep_id" -eq 0 ]; then
+      echo -e "${RED}[FAIL]${NC} Container '${c_name}' specifies UID=1000 in Environment but lacks 'Userns=keep-id':"
+      echo -e "       File: $c"
+      echo -e "       Note: Without keep-id, internal UID 1000 maps to host subuid (e.g. 100099)."
+      ((errors++))
+    fi
+  done
+
+  # 3. Check for LinuxServer.io containers mistakenly using keep-id
+  for c in $container_files; do
+    local c_name
+    c_name=$(basename "$c" .container)
+    local image
+    image=$(grep -E "^Image=" "$c" | head -n1 | cut -d'=' -f2- || true)
+
+    if [[ "$image" =~ (lscr\.io|linuxserver) ]]; then
+      if grep -qE "^Userns=keep-id" "$c" 2>/dev/null; then
+        echo -e "${RED}[FAIL]${NC} LSIO S6-overlay container '${c_name}' has 'Userns=keep-id':"
+        echo -e "       File: $c"
+        echo -e "       Note: S6-overlay requires container UID 0 to start as root (host 1000) to drop privileges to PUID/PGID."
+        ((errors++))
+      fi
+    fi
+  done
+
+  echo ""
+  echo "================================================="
+  echo -e "Lint complete: ${RED}${errors} error(s)${NC}, ${YELLOW}${warnings} warning(s)${NC}."
+  echo "================================================="
+
+  if [ "$errors" -gt 0 ]; then
+    exit 1
+  fi
+}
+
+# -----------------------------------------------------------------------------
+# Mode 2: Filesystem Storage Audit
+# -----------------------------------------------------------------------------
+audit_dirs() {
+  local dirs=("$@")
+  if [ "${#dirs[@]}" -eq 0 ]; then
+    dirs=(
+      "/persist/storage/home/vops/stacks/config"
+      "/persist/state/home/vops/stacks/data"
+    )
+  fi
+
+  echo -e "${BOLD}${BLUE}=== Auditing Storage Directory Permissions ===${NC}"
+  local violations=0
+
+  for d in "${dirs[@]}"; do
+    if [ ! -d "$d" ]; then
+      echo -e "${YELLOW}[SKIP] Directory does not exist: $d${NC}"
+      continue
+    fi
+
+    echo -e "Scanning: ${BOLD}$d${NC}..."
+    local non_vops
+    non_vops=$(find "$d" ! \( -user 1000 -group 100 \) -printf "%M (%m)  %U:%G  %p\n" 2>/dev/null || true)
+
+    if [ -n "$non_vops" ]; then
+      echo -e "${RED}[VIOLATION] Found files not owned by 1000:100:${NC}"
+      echo "$non_vops" | sed 's|^|  |'
+      violations=$((violations + $(echo "$non_vops" | wc -l)))
+    else
+      echo -e "${GREEN}[OK] All files in $d are owned by 1000:100.${NC}"
+    fi
+  done
+
+  echo ""
+  if [ "$violations" -gt 0 ]; then
+    echo -e "${RED}Total violations: ${violations}${NC}"
+    return 1
+  else
+    echo -e "${GREEN}Storage permission audit passed!${NC}"
+    return 0
+  fi
+}
+
+# -----------------------------------------------------------------------------
+# Mode 3: Running Containers Inspection (Local or Remote)
+# -----------------------------------------------------------------------------
+inspect_local_containers() {
+  local format_line="%-26s %-16s %-12s %-18s %-20s\n"
+
+  echo "==========================================================================================================="
+  printf "$format_line" "CONTAINER" "POD" "USERNS" "INSIDE (UID:GID)" "HOST USER (huser)"
+  echo "==========================================================================================================="
+
+  while IFS='|' read -r c name pod; do
+    [ -n "$c" ] || continue
+    [ -z "$pod" ] && pod="[standalone]"
+    local userns inside_id cfg_user host_user
+    userns=$(podman inspect "$c" --format '{{.HostConfig.UsernsMode}}' 2>/dev/null || echo "default")
+    [ -z "$userns" ] && userns="default"
+
+    inside_id=$(podman exec "$c" id -u 2>/dev/null && podman exec "$c" id -g 2>/dev/null | paste -sd ':' - || echo "n/a")
+    cfg_user=$(podman inspect "$c" --format '{{.Config.User}}')
+    [ -z "$cfg_user" ] && cfg_user="root"
+
+    local inside_desc
+    if [ "$inside_id" = "n/a" ]; then
+      inside_desc="n/a ($cfg_user)"
+    else
+      inside_desc="$inside_id ($cfg_user)"
+    fi
+
+    host_user=$(podman top "$c" user huser 2>/dev/null | tail -n +2 | head -n 1 | awk '{print $1 " -> " $2}' || echo "n/a")
+    printf "$format_line" "$name" "$pod" "$userns" "$inside_desc" "$host_user"
+
+    podman inspect "$c" --format '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}|{{.Destination}}|{{.Mode}}{{println}}{{end}}{{end}}' | while IFS='|' read -r src dst mode; do
+      [ -n "$src" ] || continue
+      if [[ "$src" == *"/stacks/"* ]] || [[ "$src" == *"/persist/"* ]]; then
+        local perms
+        perms=$(ls -ld "$src" 2>/dev/null || echo "missing")
+        echo "   ↳ Mount: $dst"
+        echo "     Host : $perms (flags: $mode)"
+      fi
+    done
+    echo "-----------------------------------------------------------------------------------------------------------"
+  done < <(podman ps --format '{{.ID}}|{{.Names}}|{{.PodName}}' 2>/dev/null || true)
+}
+
+inspect_remote() {
+  local hosts=("$@")
+  for host in "${hosts[@]}"; do
+    echo -e "\n${BOLD}${BLUE}>>> QUERYING NODE: ${host} <<<${NC}"
+    # Pass this script to the remote node over SSH
+    ssh -T "vops@${host}" "bash -s" < "$0"
+  done
+}
+
+# -----------------------------------------------------------------------------
+# Main Entry Point
+# -----------------------------------------------------------------------------
+main() {
+  if [ $# -eq 0 ]; then
+    # Default: inspect local containers
+    inspect_local_containers
+    exit 0
+  fi
+
+  case "$1" in
+    --lint-quadlets)
+      shift
+      if [ $# -lt 1 ]; then
+        echo "Usage: $0 --lint-quadlets <path-to-quadlet-units>"
+        exit 1
+      fi
+      lint_quadlets "$1"
+      ;;
+    --audit-dirs)
+      shift
+      audit_dirs "$@"
+      ;;
+    --help|-h)
+      echo "validate-stack-permissions - Container permission validator & CI linter"
+      echo ""
+      echo "Commands:"
+      echo "  $0                                 Inspect local running Podman containers"
+      echo "  $0 <host1> [host2...]              Inspect remote containers via SSH as vops"
+      echo "  $0 --audit-dirs [dir1 dir2...]     Audit storage directories for non-1000:100 files"
+      echo "  $0 --lint-quadlets <dir>           CI linting of rendered .container and .pod files"
+      echo ""
+      exit 0
+      ;;
+    *)
+      # Assume hostnames / IPs passed
+      inspect_remote "$@"
+      ;;
+  esac
+}
+
+main "$@"
