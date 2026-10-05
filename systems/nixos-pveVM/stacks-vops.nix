@@ -140,6 +140,11 @@ in {
       imageVersion = "3.7.3";
     };
 
+    n8n = {
+      enable = true;
+      imageVersion = "2.40.7";
+    };
+
     openobserve = {
       # FIXME(openobserve): cannot enable ntfy and it is overrunning memory
       enable = false;

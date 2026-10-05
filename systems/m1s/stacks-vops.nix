@@ -208,11 +208,6 @@ in {
       ntfyAuthUsers = config.sops.secrets."ntfy/ntfy_auth_users".path;
     };
 
-    n8n = {
-      enable = true;
-      imageVersion = "2.40.7";
-    };
-
     podman-exporter = {
       enable = true;
       imageVersion = "v1.21.2";
