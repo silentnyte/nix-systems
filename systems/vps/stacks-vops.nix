@@ -16,8 +16,6 @@
   # CONFIG: Home-Manager Quadlet-Nix Stacks Configuration
   hmStacks = {
     common = {
-      imageVersionPostgres = "18-alpine3.23";
-      imageVersionRedisValkey = "9-alpine3.23";
       authUrl = "https://auth.${systemInfo.domain}";
       lokiUrl = "https://loki.${systemInfo.domain}";
       prometheusUrl = "https://prometheus.${systemInfo.domain}";
@@ -31,16 +29,13 @@
 
     alloy = {
       enable = true;
-      imageVersion = "v1.17.1";
       openobserveToken = config.sops.secrets."openobserve/admin_password_base64".path;
     };
 
     crowdsec = {
       enable = true;
       acquis.enable = true;
-      imageVersion = "v1.8.1";
       traefikBouncer = {
-        pluginVersion = "v1.5.1";
         clientTrustedIPs = ["127.0.0.1/32" "192.0.2.1/16" "100.64.0.0/10" "172.16.0.0/12" "192.168.0.0/16"]; # Exclude 192.168.0.0/16 for testing
         key = config.sops.secrets."crowdsec/bouncer_key_traefik".path;
       };
@@ -57,7 +52,6 @@
 
     headscale = {
       enable = true;
-      imageVersion = "v0.29.3";
       oidc = {
         enable = true;
         clientSecret = config.sops.secrets."headscale/oidc_client_secret".path;
@@ -67,18 +61,15 @@
 
     podman-exporter = {
       enable = true;
-      imageVersion = "v1.21.2";
     };
 
     socket-proxy = {
       enable = true;
-      imageVersion = "1.13.1";
     };
 
     traefik = {
       enable = true;
       remoteExport.enable = true;
-      imageVersion = "v3.7.7";
       inherit (systemInfo) domain;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
       network.name = "traefik-proxy";

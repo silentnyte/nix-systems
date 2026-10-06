@@ -54,8 +54,6 @@ in {
   # CONFIG: Home-Manager Quadlet-Nix Stacks Configuration
   hmStacks = {
     common = {
-      imageVersionPostgres = "18-alpine3.23";
-      imageVersionRedisValkey = "9-alpine3.23";
       lokiUrl = "https://loki.${systemInfo.domain}";
       prometheusUrl = "https://prometheus.${systemInfo.domain}";
       # openobserveUrl = "https://openobserve.${systemInfo.domain}";
@@ -69,13 +67,11 @@ in {
 
     alloy = {
       enable = true;
-      imageVersion = "v1.17.1";
       openobserveToken = config.sops.secrets."openobserve/admin_password_base64".path;
     };
 
     authelia = {
       enable = true;
-      imageVersion = "4.39.20";
       sessionProvider = "redis";
       jwtSecret = config.sops.secrets."authelia/jwt_secret".path;
       sessionSecret = config.sops.secrets."authelia/session_secret".path;
@@ -93,7 +89,6 @@ in {
 
     blocky = {
       enable = true;
-      imageVersion = "v0.33.0";
       settingsFile.customDNS.mapping =
         {
           "${systemInfo.domain}" = systemInfo.hostIP;
@@ -105,10 +100,8 @@ in {
     crowdsec = {
       enable = true;
       acquis.enable = true;
-      imageVersion = "v1.8.1";
       traefikBouncer = {
         enable = true;
-        pluginVersion = "v1.5.1";
         clientTrustedIPs = ["127.0.0.1/32" "192.0.2.1/16" "100.64.0.0/10" "172.16.0.0/12" "192.168.0.0/16"]; # Exclude 192.168.0.0/16 for testing
         key = config.sops.secrets."crowdsec/bouncer_key_traefik".path;
       };
@@ -118,7 +111,6 @@ in {
 
     forgejo = {
       enable = true;
-      imageVersion = "15.0.4-rootless";
       sshPort = "2222";
       adminProvisioning.password = config.sops.secrets."forgejo/admin_password".path;
       dbPassword = config.sops.secrets."forgejo/db_password".path;
@@ -135,12 +127,10 @@ in {
 
     gatus = {
       enable = true;
-      imageVersion = "v5.36.0";
     };
 
     homeassistant = {
       enable = true;
-      imageVersion = "2026.9.3";
       oidc = {
         enable = true;
         clientSecret = config.sops.secrets."homeassistant/oidc_client_secret".path;
@@ -160,14 +150,10 @@ in {
 
     homepage = {
       enable = true;
-      imageVersion = "v1.13.2";
     };
 
     immich = {
       enable = true;
-      imageVersion = "v3.0.2";
-      # imageVersionDb = "14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23";
-      imageVersionDb = "18-vectorchord1.1.1-pgvector0.8.5@sha256:e0b09660f2848fc32b5fa4a58936ddf1991efa7d03b9f043ff426a39f480ab47";
       dbPassword = config.sops.secrets."immich/db_password".path;
       oidc = {
         enable = true;
@@ -178,7 +164,6 @@ in {
 
     lldap = {
       enable = true;
-      imageVersion = "2026-05-26-alpine-rootless";
       adminPassword = config.sops.secrets."lldap/admin_password".path;
       jwtSecret = config.sops.secrets."lldap/jwt_secret".path;
       keySeed = config.sops.secrets."lldap/key_seed".path;
@@ -202,7 +187,6 @@ in {
 
     ntfy = {
       enable = true;
-      imageVersion = "v2.26.0";
       ntfyAdminToken = config.sops.secrets."ntfy/ntfy_admin_token".path;
       ntfyAuthTokens = config.sops.secrets."ntfy/ntfy_auth_tokens".path;
       ntfyAuthUsers = config.sops.secrets."ntfy/ntfy_auth_users".path;
@@ -210,17 +194,14 @@ in {
 
     podman-exporter = {
       enable = true;
-      imageVersion = "v1.21.2";
     };
 
     socket-proxy = {
       enable = true;
-      imageVersion = "1.13.1";
     };
 
     traefik = {
       enable = true;
-      imageVersion = "v3.7.7";
       inherit (systemInfo) domain;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
       extraDynamicConfig = import "${inputs.nix-private}/systems/m1s/extraDynamicConfig.nix" {inherit lib;};
@@ -240,7 +221,6 @@ in {
 
     vaultwarden = {
       enable = true;
-      imageVersion = "1.37.1";
       adminToken = config.sops.secrets."vaultwarden/admin_token".path;
       oidc = {
         enable = true;
