@@ -207,27 +207,35 @@ pull_host() {
         shift
         ARGS=("$@")
 
-        # 1. Try exact user unit
-        OUT=$(journalctl --user -u "$UNIT" "${ARGS[@]}" --no-pager 2>&1 || true)
+        # 1. Try indexed user unit (fastest and works when admin queries vops units)
+        OUT=$(journalctl _SYSTEMD_USER_UNIT="${UNIT}.service" "${ARGS[@]}" --no-pager 2>&1 || true)
+        if [ -z "$OUT" ] || grep -q -- "^-- No entries --" <<< "$OUT"; then
+          OUT=$(journalctl _SYSTEMD_USER_UNIT="$UNIT" "${ARGS[@]}" --no-pager 2>&1 || true)
+        fi
 
-        # 2. Try with .service suffix
+        # 2. Try exact user unit
+        if [ -z "$OUT" ] || grep -q -- "^-- No entries --" <<< "$OUT"; then
+          OUT=$(journalctl --user -u "$UNIT" "${ARGS[@]}" --no-pager 2>&1 || true)
+        fi
+
+        # 3. Try with .service suffix
         if [ -z "$OUT" ] || grep -q -- "^-- No entries --" <<< "$OUT"; then
           if [[ "$UNIT" != *.service ]]; then
             OUT=$(journalctl --user -u "${UNIT}.service" "${ARGS[@]}" --no-pager 2>&1 || true)
           fi
         fi
 
-        # 3. Try with -pod.service suffix (for pods e.g. authelia -> authelia-pod.service)
+        # 4. Try with -pod.service suffix (for pods e.g. authelia -> authelia-pod.service)
         if [ -z "$OUT" ] || grep -q -- "^-- No entries --" <<< "$OUT"; then
           OUT=$(journalctl --user -u "${UNIT}-pod.service" "${ARGS[@]}" --no-pager 2>&1 || true)
         fi
 
-        # 4. Try container name attribute
+        # 5. Try container name attribute
         if [ -z "$OUT" ] || grep -q -- "^-- No entries --" <<< "$OUT"; then
           OUT=$(journalctl CONTAINER_NAME="$UNIT" "${ARGS[@]}" --no-pager 2>&1 || true)
         fi
 
-        # 5. Fallback to system service
+        # 6. Fallback to system service
         if [ -z "$OUT" ] || grep -q -- "^-- No entries --" <<< "$OUT"; then
           SYS_OUT=$(journalctl --system -u "$UNIT" "${ARGS[@]}" --no-pager 2>&1 || true)
           if [ -n "$SYS_OUT" ] && ! grep -q -- "^-- No entries --" <<< "$SYS_OUT"; then
@@ -296,9 +304,13 @@ REMOTE_UNIT_SCRIPT
     done
 
     for item in $(printf '%s\n' "${ITEMS[@]}" 2>/dev/null | sort -u); do
-      journalctl --user -u "$item" "${EXTRA_ARGS[@]}" --no-pager > "$TMP_DIR/${item}.log" 2>&1 || true
+      # Fast indexed systemd unit queries (never do unindexed CONTAINER_NAME scans in batch mode)
+      journalctl _SYSTEMD_USER_UNIT="${item}.service" "${EXTRA_ARGS[@]}" --no-pager > "$TMP_DIR/${item}.log" 2>&1 || true
       if [ ! -s "$TMP_DIR/${item}.log" ] || grep -q -- "^-- No entries --" "$TMP_DIR/${item}.log"; then
-        journalctl CONTAINER_NAME="$item" "${EXTRA_ARGS[@]}" --no-pager > "$TMP_DIR/${item}.log" 2>&1 || true
+        journalctl _SYSTEMD_USER_UNIT="$item" "${EXTRA_ARGS[@]}" --no-pager > "$TMP_DIR/${item}.log" 2>&1 || true
+      fi
+      if [ ! -s "$TMP_DIR/${item}.log" ] || grep -q -- "^-- No entries --" "$TMP_DIR/${item}.log"; then
+        journalctl -u "${item}.service" "${EXTRA_ARGS[@]}" --no-pager > "$TMP_DIR/${item}.log" 2>&1 || true
       fi
     done
 
