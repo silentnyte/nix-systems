@@ -7,8 +7,9 @@
 #
 # Modes:
 #   1. Remote/Live Inspection:
-#      Queries running rootless Podman containers on local or remote hosts via SSH.
-#      Outputs container UID, host process mapping (podman top), and mount ownership.
+#      Queries running rootless Podman/Docker containers on local or remote hosts via SSH.
+#      Outputs container UID, host process mapping (podman top), mount ownership,
+#      runtime Docker/Podman health check status and command, and wget/curl availability.
 #
 #   2. Host Filesystem Audit (--audit-dirs):
 #      Scans stack storage directories for files not owned by 1000:100.
@@ -23,7 +24,8 @@
 #
 # Usage:
 #   ./validate-stack-permissions                               # Inspect local running containers
-#   ./validate-stack-permissions <host1> [host2...]           # Inspect remote containers via SSH
+#   ./validate-stack-permissions <host1> [host2...]            # Inspect remote containers via SSH
+#   ./validate-stack-permissions -o report.md <hosts...>       # Save multi-host report in Markdown
 #   ./validate-stack-permissions --audit-dirs [dir1 dir2...]   # Audit host storage permissions
 #   ./validate-stack-permissions --lint-quadlets <dir>         # CI linting on rendered Quadlet files
 #
@@ -207,22 +209,63 @@ audit_dirs() {
 # -----------------------------------------------------------------------------
 # Mode 3: Running Containers Inspection (Local or Remote)
 # -----------------------------------------------------------------------------
-inspect_local_containers() {
-  local format_line="%-26s %-16s %-12s %-18s %-20s\n"
+pad_colored() {
+  local text="$1"
+  local width="$2"
+  local color="$3"
+  local len=${#text}
+  local pad=$((width - len))
+  [ $pad -lt 0 ] && pad=0
+  local spaces
+  spaces=$(printf "%*s" "$pad" "")
+  printf "${color}%s${NC}%s" "$text" "$spaces"
+}
 
-  echo "==========================================================================================================="
-  printf "$format_line" "CONTAINER" "POD" "USERNS" "INSIDE (UID:GID)" "HOST USER (huser)"
-  echo "==========================================================================================================="
+inspect_local_containers() {
+  local format="${1:-text}"
+  local node="${2:-$(hostname 2>/dev/null || echo 'localhost')}"
+
+  local cli="podman"
+  if ! command -v podman >/dev/null 2>&1 && command -v docker >/dev/null 2>&1; then
+    cli="docker"
+  fi
+
+  if ! command -v "$cli" >/dev/null 2>&1; then
+    echo -e "${RED}[ERROR] Neither podman nor docker CLI found.${NC}" >&2
+    return 1
+  fi
+
+  if [ "$format" = "md" ]; then
+    echo "## Node: \`${node}\`"
+    echo ""
+    echo "| Container | Pod | Userns | Health | Wget | Curl | Py | Node | Inside (UID:GID) | Host User |"
+    echo "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
+  else
+    echo "================================================================================================================================="
+    printf "%-22s %-14s %-16s %-10s %-5s %-5s %-4s %-5s %-18s %-16s\n" \
+      "CONTAINER" "POD" "USERNS" "HEALTH" "WGET" "CURL" "PY" "NODE" "INSIDE (UID:GID)" "HOST USER (huser)"
+    echo "================================================================================================================================="
+  fi
+
+  local md_details=""
 
   while IFS='|' read -r c name pod; do
     [ -n "$c" ] || continue
     [ -z "$pod" ] && pod="[standalone]"
     local userns inside_id cfg_user host_user
-    userns=$(podman inspect "$c" --format '{{.HostConfig.UsernsMode}}' 2>/dev/null || echo "default")
+    userns=$($cli inspect "$c" --format '{{.HostConfig.UsernsMode}}' 2>/dev/null || echo "default")
     [ -z "$userns" ] && userns="default"
 
-    inside_id=$(podman exec "$c" id -u 2>/dev/null && podman exec "$c" id -g 2>/dev/null | paste -sd ':' - || echo "n/a")
-    cfg_user=$(podman inspect "$c" --format '{{.Config.User}}')
+    local userns_display="$userns"
+    if [[ "$userns_display" =~ ^container:[0-9a-f]{12,} ]]; then
+      userns_display="container:${userns:10:8}"
+    fi
+
+    inside_id=$({ $cli exec "$c" id -u 2>/dev/null && $cli exec "$c" id -g 2>/dev/null; } | paste -sd ':' - || echo "n/a")
+    inside_id=$(echo "$inside_id" | tr -d '\r\n')
+    [ -z "$inside_id" ] && inside_id="n/a"
+
+    cfg_user=$($cli inspect "$c" --format '{{.Config.User}}' 2>/dev/null || echo "root")
     [ -z "$cfg_user" ] && cfg_user="root"
 
     local inside_desc
@@ -232,70 +275,276 @@ inspect_local_containers() {
       inside_desc="$inside_id ($cfg_user)"
     fi
 
-    host_user=$(podman top "$c" user huser 2>/dev/null | tail -n +2 | head -n 1 | awk '{print $1 " -> " $2}' || echo "n/a")
-    printf "$format_line" "$name" "$pod" "$userns" "$inside_desc" "$host_user"
+    host_user=$($cli top "$c" user huser 2>/dev/null | tail -n +2 | head -n 1 | awk '{print $1 " -> " $2}' || echo "n/a")
 
-    podman inspect "$c" --format '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}|{{.Destination}}|{{.Mode}}{{println}}{{end}}{{end}}' | while IFS='|' read -r src dst mode; do
-      [ -n "$src" ] || continue
-      if [[ "$src" == *"/stacks/"* ]] || [[ "$src" == *"/persist/"* ]]; then
-        local perms
-        perms=$(ls -ld "$src" 2>/dev/null || echo "missing")
-        echo "   ↳ Mount: $dst"
-        echo "     Host : $perms (flags: $mode)"
+    # 1. Inspect Docker/Podman runtime health check
+    local health_status health_cmd
+    health_status=$($cli inspect "$c" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' 2>/dev/null || echo "none")
+    [ -z "$health_status" ] && health_status="none"
+
+    health_cmd=$($cli inspect "$c" --format '{{if .Config.Healthcheck}}{{range .Config.Healthcheck.Test}}{{.}} {{end}}{{else}}none{{end}}' 2>/dev/null || echo "none")
+    health_cmd=$(echo "$health_cmd" | sed -E 's/^[[:space:]]*CMD(-SHELL)?[[:space:]]+//' | sed 's/[[:space:]]*$//')
+    [ -z "$health_cmd" ] && health_cmd="none"
+
+    # 2. Check for wget, curl, python, and node availability inside the container
+    local has_wget has_curl has_python has_node
+    has_wget=$($cli exec "$c" sh -c 'command -v wget >/dev/null 2>&1 && echo yes || echo no' 2>/dev/null || echo "n/a")
+    has_curl=$($cli exec "$c" sh -c 'command -v curl >/dev/null 2>&1 && echo yes || echo no' 2>/dev/null || echo "n/a")
+    has_python=$($cli exec "$c" sh -c 'command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1 && echo yes || echo no' 2>/dev/null || echo "n/a")
+    has_node=$($cli exec "$c" sh -c 'command -v node >/dev/null 2>&1 && echo yes || echo no' 2>/dev/null || echo "n/a")
+
+    if [ "$format" = "md" ]; then
+      local md_health="$health_status"
+      [ "$health_status" = "healthy" ] && md_health="**healthy**"
+      [ "$health_status" = "unhealthy" ] && md_health="**\`unhealthy\`**"
+
+      echo "| \`${name}\` | ${pod} | \`${userns_display}\` | ${md_health} | ${has_wget} | ${has_curl} | ${has_python} | ${has_node} | ${inside_desc} | ${host_user} |"
+
+      local c_details=""
+      if [ "$health_cmd" != "none" ]; then
+        c_details+=$'\n'"- **Healthcheck**: \`${health_cmd}\` (status: \`${health_status}\`)"
       fi
-    done
-    echo "-----------------------------------------------------------------------------------------------------------"
-  done < <(podman ps --format '{{.ID}}|{{.Names}}|{{.PodName}}' 2>/dev/null || true)
+
+      local mounts=""
+      while IFS='|' read -r src dst mode; do
+        [ -n "$src" ] || continue
+        if [[ "$src" == *"/stacks/"* ]] || [[ "$src" == *"/persist/"* ]]; then
+          local perms
+          perms=$(ls -ld "$src" 2>/dev/null || echo "missing")
+          mounts+=$'\n'"  - \`${dst}\` → \`${src}\` (\`${perms}\`, flags: \`${mode}\`)"
+        fi
+      done < <($cli inspect "$c" --format '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}|{{.Destination}}|{{.Mode}}{{println}}{{end}}{{end}}' 2>/dev/null || true)
+
+      if [ -n "$mounts" ]; then
+        c_details+=$'\n'"- **Mounts**:${mounts}"
+      fi
+
+      if [ -n "$c_details" ]; then
+        md_details+=$'\n'"<details>"
+        md_details+=$'\n'"<summary><b>${name} Details</b></summary>"
+        md_details+="${c_details}"
+        md_details+=$'\n'"</details>"$'\n'
+      fi
+
+    else
+      local health_color="$NC"
+      case "$health_status" in
+        healthy)   health_color="$GREEN" ;;
+        unhealthy) health_color="$RED" ;;
+        starting)  health_color="$YELLOW" ;;
+      esac
+
+      local wget_color="$NC"
+      case "$has_wget" in
+        yes) wget_color="$GREEN" ;;
+        no)  wget_color="$RED" ;;
+        *)   wget_color="$YELLOW" ;;
+      esac
+
+      local curl_color="$NC"
+      case "$has_curl" in
+        yes) curl_color="$GREEN" ;;
+        no)  curl_color="$RED" ;;
+        *)   curl_color="$YELLOW" ;;
+      esac
+
+      local py_color="$NC"
+      case "$has_python" in
+        yes) py_color="$GREEN" ;;
+        no)  py_color="$RED" ;;
+        *)   py_color="$YELLOW" ;;
+      esac
+
+      local node_color="$NC"
+      case "$has_node" in
+        yes) node_color="$GREEN" ;;
+        no)  node_color="$RED" ;;
+        *)   node_color="$YELLOW" ;;
+      esac
+
+      printf "%-22s %-14s %-16s " "$name" "$pod" "$userns_display"
+      pad_colored "$health_status" 10 "$health_color"
+      pad_colored "$has_wget" 5 "$wget_color"
+      pad_colored "$has_curl" 5 "$curl_color"
+      pad_colored "$has_python" 4 "$py_color"
+      pad_colored "$has_node" 5 "$node_color"
+      printf "%-18s %-16s\n" "$inside_desc" "$host_user"
+
+      if [ "$health_cmd" != "none" ]; then
+        echo -e "   ↳ Healthcheck: ${health_cmd} (status: ${health_color}${health_status}${NC})"
+      elif [ "$health_status" != "none" ]; then
+        echo -e "   ↳ Healthcheck: [none configured] (status: ${health_color}${health_status}${NC})"
+      fi
+
+      $cli inspect "$c" --format '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}|{{.Destination}}|{{.Mode}}{{println}}{{end}}{{end}}' 2>/dev/null | while IFS='|' read -r src dst mode; do
+        [ -n "$src" ] || continue
+        if [[ "$src" == *"/stacks/"* ]] || [[ "$src" == *"/persist/"* ]]; then
+          local perms
+          perms=$(ls -ld "$src" 2>/dev/null || echo "missing")
+          echo "   ↳ Mount: $dst"
+          echo "     Host : $perms (flags: $mode)"
+        fi
+      done
+      echo "---------------------------------------------------------------------------------------------------------------------------------"
+    fi
+  done < <(
+    if [ "$cli" = "podman" ]; then
+      podman ps --format '{{.ID}}|{{.Names}}|{{.PodName}}' 2>/dev/null || true
+    else
+      docker ps --format '{{.ID}}|{{.Names}}|' 2>/dev/null || true
+    fi
+  )
+
+  if [ "$format" = "md" ] && [ -n "$md_details" ]; then
+    echo ""
+    echo "### Mount & Health Details"
+    echo "$md_details"
+  fi
 }
 
 inspect_remote() {
+  local format="$1"
+  shift
   local hosts=("$@")
+
   for host in "${hosts[@]}"; do
-    echo -e "\n${BOLD}${BLUE}>>> QUERYING NODE: ${host} <<<${NC}"
-    # Pass this script to the remote node over SSH
-    ssh -T "vops@${host}" "bash -s" < "$0"
+    if [ "$format" = "md" ]; then
+      ssh -T "vops@${host}" "bash -s -- --format md --node ${host} --remote-worker" < "$0"
+    else
+      echo -e "\n${BOLD}${BLUE}>>> QUERYING NODE: ${host} <<<${NC}"
+      ssh -T "vops@${host}" "bash -s -- --format text --node ${host} --remote-worker" < "$0"
+    fi
   done
 }
 
 # -----------------------------------------------------------------------------
 # Main Entry Point
 # -----------------------------------------------------------------------------
+show_help() {
+  echo "validate-stack-permissions - Container permission validator & CI linter"
+  echo ""
+  echo "Usage:"
+  echo "  $0 [options]                               Inspect local running containers"
+  echo "  $0 [options] <host1> [host2...]            Inspect remote containers via SSH as vops"
+  echo "  $0 --audit-dirs [dir1 dir2...]             Audit storage directories for non-1000:100 files"
+  echo "  $0 --lint-quadlets <dir>                   CI linting of rendered .container and .pod files"
+  echo ""
+  echo "Options:"
+  echo "  -o, --output <file>    Save report to file (auto-detects Markdown if .md extension)"
+  echo "      --format <text|md> Explicitly select output format ('text' or 'md')"
+  echo "  -h, --help             Show this help message"
+  echo ""
+  echo "Examples:"
+  echo "  $0 -o inspection.md 192.0.2.10 192.0.2.10"
+  echo "  $0 --format md 192.0.2.10"
+}
+
 main() {
-  if [ $# -eq 0 ]; then
-    # Default: inspect local containers
-    inspect_local_containers
+  local output_file=""
+  local format=""
+  local node_name="$(hostname 2>/dev/null || echo 'localhost')"
+  local hosts=()
+  local audit_mode=0
+  local audit_args=()
+  local lint_mode=0
+  local lint_target=""
+
+  local remote_worker=0
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -o|--output)
+        output_file="$2"
+        shift 2
+        ;;
+      --format)
+        format="$2"
+        shift 2
+        ;;
+      --node)
+        node_name="$2"
+        shift 2
+        ;;
+      --remote-worker)
+        remote_worker=1
+        shift
+        ;;
+      --audit-dirs)
+        audit_mode=1
+        shift
+        audit_args=("$@")
+        break
+        ;;
+      --lint-quadlets)
+        lint_mode=1
+        lint_target="$2"
+        shift 2
+        ;;
+      --help|-h)
+        show_help
+        exit 0
+        ;;
+      -*)
+        echo -e "${RED}[ERROR] Unknown option: $1${NC}" >&2
+        exit 1
+        ;;
+      *)
+        hosts+=("$1")
+        shift
+        ;;
+    esac
+  done
+
+  if [ "$lint_mode" -eq 1 ]; then
+    if [ -z "$lint_target" ]; then
+      echo "Usage: $0 --lint-quadlets <path-to-quadlet-units>" >&2
+      exit 1
+    fi
+    lint_quadlets "$lint_target"
     exit 0
   fi
 
-  case "$1" in
-    --lint-quadlets)
-      shift
-      if [ $# -lt 1 ]; then
-        echo "Usage: $0 --lint-quadlets <path-to-quadlet-units>"
-        exit 1
-      fi
-      lint_quadlets "$1"
-      ;;
-    --audit-dirs)
-      shift
-      audit_dirs "$@"
-      ;;
-    --help|-h)
-      echo "validate-stack-permissions - Container permission validator & CI linter"
+  if [ "$audit_mode" -eq 1 ]; then
+    audit_dirs "${audit_args[@]}"
+    exit $?
+  fi
+
+  # Auto-detect format based on output file extension
+  if [ -z "$format" ]; then
+    if [[ "$output_file" == *.md ]]; then
+      format="md"
+    else
+      format="text"
+    fi
+  fi
+
+  run_inspection() {
+    if [ "$format" = "md" ] && [ "$remote_worker" -eq 0 ]; then
+      echo "# Container Permission & Health Inspection Report"
       echo ""
-      echo "Commands:"
-      echo "  $0                                 Inspect local running Podman containers"
-      echo "  $0 <host1> [host2...]              Inspect remote containers via SSH as vops"
-      echo "  $0 --audit-dirs [dir1 dir2...]     Audit storage directories for non-1000:100 files"
-      echo "  $0 --lint-quadlets <dir>           CI linting of rendered .container and .pod files"
+      echo "*Generated on $(date '+%Y-%m-%d %H:%M:%S')*"
       echo ""
-      exit 0
-      ;;
-    *)
-      # Assume hostnames / IPs passed
-      inspect_remote "$@"
-      ;;
-  esac
+    fi
+
+    if [ ${#hosts[@]} -eq 0 ]; then
+      inspect_local_containers "$format" "$node_name"
+    else
+      inspect_remote "$format" "${hosts[@]}"
+    fi
+  }
+
+  if [ -n "$output_file" ]; then
+    mkdir -p "$(dirname "$output_file")"
+    if [ "$format" = "text" ]; then
+      # Strip ANSI color escape codes when writing plain text files
+      run_inspection | sed -E 's/\x1b\[[0-9;]*m//g' > "$output_file"
+    else
+      run_inspection > "$output_file"
+    fi
+    echo -e "${GREEN}[OK] Inspection report saved to: ${output_file}${NC}" >&2
+  else
+    run_inspection
+  fi
 }
 
 main "$@"
