@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# validate-stack-permissions
+# inspect-container
 #
 # Inspects and validates container permissions and file ownership across hosts
 # and during CI builds.
@@ -23,11 +23,11 @@
 #        - Environment UID/GID mismatches without keep-id
 #
 # Usage:
-#   ./validate-stack-permissions                               # Inspect local running containers
-#   ./validate-stack-permissions <host1> [host2...]            # Inspect remote containers via SSH
-#   ./validate-stack-permissions -o report.md <hosts...>       # Save multi-host report in Markdown
-#   ./validate-stack-permissions --audit-dirs [dir1 dir2...]   # Audit host storage permissions
-#   ./validate-stack-permissions --lint-quadlets <dir>         # CI linting on rendered Quadlet files
+#   ./inspect-container                               # Inspect local running containers
+#   ./inspect-container <host1> [host2...]            # Inspect remote containers via SSH
+#   ./inspect-container -o report.md <hosts...>       # Save multi-host report in Markdown
+#   ./inspect-container --audit-dirs [dir1 dir2...]   # Audit host storage permissions
+#   ./inspect-container --lint-quadlets <dir>         # CI linting on rendered Quadlet files
 #
 
 set -euo pipefail
@@ -421,7 +421,7 @@ inspect_remote() {
 # Main Entry Point
 # -----------------------------------------------------------------------------
 show_help() {
-  echo "validate-stack-permissions - Container permission validator & CI linter"
+  echo "inspect-container - Container permission validator & CI linter"
   echo ""
   echo "Usage:"
   echo "  $0 [options]                               Inspect local running containers"
