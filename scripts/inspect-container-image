@@ -1,0 +1,335 @@
+#!/usr/bin/env bash
+#
+# inspect-container-image
+#
+# Inspects container images to discover runtime tooling, default permissions,
+# exposed ports, and baked-in healthchecks before writing Quadlet configurations.
+#
+# Probes:
+#   - Image Metadata: Config.User, ExposedPorts, Entrypoint, Cmd, and Dockerfile HEALTHCHECK
+#   - Tooling in container: wget, curl, python3, node, and shell (bash/sh/none)
+#   - Runtime UID:GID: effective user/group resolution inside an ephemeral container
+#
+# Can run locally or remotely on cluster nodes via SSH.
+#
+# Usage:
+#   inspect-container-image <image1> [image2...]
+#   inspect-container-image -H 192.0.2.10 ghcr.io/immich-app/immich-server:v1.106.0
+#   inspect-container-image -o report.md -H 192.0.2.10 $(cat images.txt)
+#   cat images.txt | inspect-container-image -H 192.0.2.10
+#
+
+set -euo pipefail
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+CYAN='\033[0;36m'
+BOLD='\033[1m'
+NC='\033[0m' # No Color
+
+# Defaults
+REMOTE_HOST=""
+OUTPUT_FILE=""
+OUTPUT_FORMAT=""
+NO_PULL=false
+VERBOSE=false
+declare -a IMAGES=()
+
+usage() {
+  cat <<EOF
+Usage: inspect-container-image [options] <image1> [image2...]
+
+Inspects container images (locally or via SSH) to probe for available HTTP tools
+(curl, wget, python3, node), runtime user IDs, exposed ports, and built-in healthchecks.
+
+Arguments:
+  <image...>              One or more container image references (e.g. docker.io/valkey/valkey:8)
+                          If omitted, images are read from stdin.
+
+Options:
+  -H, --host <host>       Execute inspection remotely on target host via SSH
+  -o, --output <file>     Write report to file (.md for Markdown, .txt for text)
+  --format <md|table>     Force output format ('md' for Markdown, 'table' for text table)
+  --no-pull               Do not attempt to pull image if not present
+  -v, --verbose           Include full Entrypoint, Cmd, and Healthcheck test definitions
+  -h, --help              Show this help message
+
+Examples:
+  inspect-container-image ghcr.io/gethomepage/homepage:v0.10.9
+  inspect-container-image -H 192.0.2.10 -o report.md ghcr.io/immich-app/immich-server:v1.106.0
+  cat stack-images.txt | inspect-container-image -H 192.0.2.10
+EOF
+}
+
+# Parse options
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -H|--host)
+      REMOTE_HOST="$2"
+      shift 2
+      ;;
+    -o|--output)
+      OUTPUT_FILE="$2"
+      shift 2
+      ;;
+    --format)
+      OUTPUT_FORMAT="$2"
+      shift 2
+      ;;
+    --no-pull)
+      NO_PULL=true
+      shift
+      ;;
+    -v|--verbose)
+      VERBOSE=true
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    -*)
+      echo -e "${RED}[ERROR] Unknown option: $1${NC}" >&2
+      usage
+      exit 1
+      ;;
+    *)
+      IMAGES+=("$1")
+      shift
+      ;;
+  esac
+done
+
+# Read from stdin if no images provided via CLI args
+if [ ${#IMAGES[@]} -eq 0 ]; then
+  if [ ! -t 0 ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      line=$(echo "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+      [[ -z "$line" || "$line" =~ ^# ]] && continue
+      IMAGES+=("$line")
+    done
+  fi
+fi
+
+if [ ${#IMAGES[@]} -eq 0 ]; then
+  echo -e "${RED}[ERROR] No images specified.${NC}" >&2
+  usage
+  exit 1
+fi
+
+# Determine format
+if [ -z "$OUTPUT_FORMAT" ]; then
+  if [[ -n "$OUTPUT_FILE" && "$OUTPUT_FILE" == *.md ]]; then
+    OUTPUT_FORMAT="md"
+  else
+    OUTPUT_FORMAT="table"
+  fi
+fi
+
+# Remote execution helper
+run_cmd() {
+  if [ -n "$REMOTE_HOST" ]; then
+    ssh -q -o BatchMode=yes -o ConnectTimeout=5 "$REMOTE_HOST" "$@"
+  else
+    eval "$@"
+  fi
+}
+
+# Determine container CLI (prefer podman over docker)
+detect_cli() {
+  if [ -n "$REMOTE_HOST" ]; then
+    ssh -q -o BatchMode=yes -o ConnectTimeout=5 "$REMOTE_HOST" '
+      if command -v podman >/dev/null 2>&1; then
+        echo "podman"
+      elif command -v docker >/dev/null 2>&1; then
+        echo "docker"
+      fi
+    '
+  else
+    if command -v podman >/dev/null 2>&1; then
+      echo "podman"
+    elif command -v docker >/dev/null 2>&1; then
+      echo "docker"
+    fi
+  fi
+}
+
+CLI=$(detect_cli)
+if [ -z "$CLI" ]; then
+  echo -e "${RED}[ERROR] Neither podman nor docker found on target host.${NC}" >&2
+  exit 1
+fi
+
+# Main analysis logic
+generate_report() {
+  local target_desc="${REMOTE_HOST:-localhost}"
+  local timestamp
+  timestamp=$(date '+%Y-%m-%d %H:%M:%S')
+
+  if [ "$OUTPUT_FORMAT" = "md" ]; then
+    echo "# Container Image Tooling & Capability Report"
+    echo ""
+    echo "*Generated on $timestamp via \`$CLI\` on \`$target_desc\`*"
+    echo ""
+    echo "| Image | Config User | Inside (UID:GID) | Shell | Wget | Curl | Py | Node | Ports | Healthcheck |"
+    echo "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
+  else
+    echo "================================================================================================================================="
+    echo " Container Image Tooling & Capability Report"
+    echo " Host: $target_desc | Engine: $CLI | Date: $timestamp"
+    echo "================================================================================================================================="
+    printf "%-32s %-12s %-12s %-6s %-5s %-5s %-4s %-5s %-14s %-18s\n" \
+      "IMAGE" "USER" "INSIDE" "SHELL" "WGET" "CURL" "PY" "NODE" "PORTS" "HEALTHCHECK"
+    echo "================================================================================================================================="
+  fi
+
+  local md_details=""
+
+  for img in "${IMAGES[@]}"; do
+    # Pull if needed
+    if [ "$NO_PULL" = false ]; then
+      run_cmd "$CLI image exists \"$img\" 2>/dev/null || $CLI pull -q \"$img\" >/dev/null 2>&1 || true"
+    fi
+
+    # Inspect image metadata
+    local inspect_json
+    inspect_json=$(run_cmd "$CLI image inspect \"$img\" 2>/dev/null" || true)
+
+    if [ -z "$inspect_json" ] || [ "$inspect_json" = "[]" ]; then
+      if [ "$OUTPUT_FORMAT" = "md" ]; then
+        echo "| \`$img\` | *error* | *inspect failed* | - | - | - | - | - | - | - |"
+      else
+        printf "%-32s %-12s %-12s %-6s %-5s %-5s %-4s %-5s %-14s %-18s\n" \
+          "${img:0:31}" "ERR" "ERR" "-" "-" "-" "-" "-" "-" "inspect failed"
+      fi
+      continue
+    fi
+
+    # Extract metadata fields via python/jq or sed fallback
+    local cfg_user exposed_ports health_test entrypoint cmd
+    cfg_user=$(echo "$inspect_json" | grep -m1 '"User":' | sed -E 's/.*"User":[[:space:]]*"([^"]*)".*/\1/' || true)
+    [ -z "$cfg_user" ] && cfg_user="root (0)"
+
+    # Ports
+    exposed_ports=$(echo "$inspect_json" | grep -E '"[0-9]+/(tcp|udp)":' | sed -E 's/.*"([0-9]+\/(tcp|udp))":.*/\1/' | paste -sd ',' - || true)
+    [ -z "$exposed_ports" ] && exposed_ports="none"
+
+    # Healthcheck test
+    health_test=$(echo "$inspect_json" | grep -A 5 '"Healthcheck":' | grep -m1 '"Test":' | sed -E 's/.*"Test":[[:space:]]*\[(.*)\].*/\1/' | tr -d '"' | sed 's/^[[:space:]]*//' || true)
+    local has_healthcheck="none"
+    if [ -n "$health_test" ]; then
+      has_healthcheck="${health_test//CMD-SHELL, /}"
+      has_healthcheck="${has_healthcheck//CMD, /}"
+    fi
+
+    # Probe inside ephemeral container
+    # Run test probe script with overridden entrypoint
+    local probe_output
+    probe_output=$(run_cmd "$CLI run --rm --entrypoint \"\" \"$img\" sh -c '
+      echo \"UID=\$(id -u 2>/dev/null || echo n/a)\"
+      echo \"GID=\$(id -g 2>/dev/null || echo n/a)\"
+      echo \"WGET=\$(command -v wget >/dev/null 2>&1 && echo yes || echo no)\"
+      echo \"CURL=\$(command -v curl >/dev/null 2>&1 && echo yes || echo no)\"
+      echo \"PY=\$(command -v python3 >/dev/null 2>&1 && echo yes || { command -v python >/dev/null 2>&1 && echo yes || echo no; })\"
+      echo \"NODE=\$(command -v node >/dev/null 2>&1 && echo yes || echo no)\"
+      echo \"SHELL=\$(command -v bash >/dev/null 2>&1 && echo bash || echo sh)\"
+    ' 2>/dev/null" || true)
+
+    local inside_uid="n/a" inside_gid="n/a" has_wget="no" has_curl="no" has_py="no" has_node="no" has_shell="none"
+
+    if [ -n "$probe_output" ]; then
+      while IFS='=' read -r k v; do
+        case "$k" in
+          UID) inside_uid="$v" ;;
+          GID) inside_gid="$v" ;;
+          WGET) has_wget="$v" ;;
+          CURL) has_curl="$v" ;;
+          PY) has_py="$v" ;;
+          NODE) has_node="$v" ;;
+          SHELL) has_shell="$v" ;;
+        esac
+      done <<< "$probe_output"
+    else
+      # Container has no sh/bash (scratch or distroless)
+      # Test if wget or curl can be executed directly as entrypoint
+      if run_cmd "$CLI run --rm --entrypoint wget \"$img\" --help >/dev/null 2>&1"; then
+        has_wget="yes"
+      else
+        has_wget="n/a"
+      fi
+
+      if run_cmd "$CLI run --rm --entrypoint curl \"$img\" --help >/dev/null 2>&1"; then
+        has_curl="yes"
+      else
+        has_curl="n/a"
+      fi
+
+      has_py="n/a"
+      has_node="n/a"
+      has_shell="none"
+    fi
+
+    local inside_id="${inside_uid}:${inside_gid}"
+    [ "$inside_id" = "n/a:n/a" ] && inside_id="n/a"
+
+    # Format output
+    local short_img="$img"
+    if [ ${#short_img} -gt 31 ]; then
+      short_img="...${short_img: -28}"
+    fi
+
+    local short_health="$has_healthcheck"
+    if [ ${#short_health} -gt 17 ]; then
+      short_health="${short_health:0:15}.."
+    fi
+
+    local short_ports="$exposed_ports"
+    if [ ${#short_ports} -gt 13 ]; then
+      short_ports="${short_ports:0:11}.."
+    fi
+
+    if [ "$OUTPUT_FORMAT" = "md" ]; then
+      echo "| \`$img\` | \`$cfg_user\` | \`$inside_id\` | \`$has_shell\` | $has_wget | $has_curl | $has_py | $has_node | \`$exposed_ports\` | \`$has_healthcheck\` |"
+
+      # Append details
+      md_details+="$(cat <<EOF
+
+<details>
+<summary><b>$img Details</b></summary>
+
+- **Default Config User**: \`$cfg_user\`
+- **Effective Runtime ID**: \`$inside_id\`
+- **Exposed Ports**: \`$exposed_ports\`
+- **Shell Available**: \`$has_shell\`
+- **Tooling**:
+  - \`wget\`: $has_wget
+  - \`curl\`: $has_curl
+  - \`python3\`: $has_py
+  - \`node\`: $has_node
+- **Built-in Healthcheck**: \`$has_healthcheck\`
+</details>
+EOF
+)"
+    else
+      printf "%-32s %-12s %-12s %-6s %-5s %-5s %-4s %-5s %-14s %-18s\n" \
+        "$short_img" "$cfg_user" "$inside_id" "$has_shell" "$has_wget" "$has_curl" "$has_py" "$has_node" "$short_ports" "$short_health"
+    fi
+  done
+
+  if [ "$OUTPUT_FORMAT" = "md" ] && [ -n "$md_details" ]; then
+    echo ""
+    echo "### Detailed Inspection Findings"
+    echo "$md_details"
+  fi
+}
+
+# Run generation
+if [ -n "$OUTPUT_FILE" ]; then
+  mkdir -p "$(dirname "$OUTPUT_FILE")"
+  generate_report > "$OUTPUT_FILE"
+  echo -e "${GREEN}[OK] Report written to $OUTPUT_FILE${NC}"
+else
+  generate_report
+fi
