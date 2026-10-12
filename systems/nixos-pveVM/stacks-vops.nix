@@ -94,6 +94,17 @@ in {
     gatus = {
       enable = true;
       ntfyAdminToken = config.sops.secrets."ntfy/ntfy_admin_token".path;
+      # extraEndpoints = [
+      #   {
+      #     name = "CrowdSec LAPI (m1s)";
+      #     group = "Security";
+      #     url = "https://crowdsec.m1s.${systemInfo.domain}/health";
+      #     conditions = [
+      #       "[STATUS] == 200"
+      #       "[BODY].status == up"
+      #     ];
+      #   }
+      # ];
     };
 
     grafana = {
