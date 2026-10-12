@@ -4,6 +4,7 @@
 # Also enforces integrity assertions on systemInfo.
 {
   lib,
+  pkgs,
   systemInfo,
   usersInfo,
   ...
@@ -41,7 +42,10 @@ in {
       isNormalUser = mkDefault u.nixosDefaults.isNormalUser;
       extraGroups = mkDefault u.nixosDefaults.extraGroups;
     }
-    // optionalAttrs u.nixosDefaults.isNormalUser {
+    // optionalAttrs (u ? nixosDefaults && u.nixosDefaults ? shell) {
+      shell = mkOverride 900 pkgs.${u.nixosDefaults.shell};
+    }
+    // optionalAttrs (u ? nixosDefaults && u.nixosDefaults.isNormalUser) {
       linger = mkDefault u.nixosDefaults.linger;
     });
 }

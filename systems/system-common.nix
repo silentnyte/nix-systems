@@ -101,7 +101,7 @@
   programs = {
     # TODO(cleanup): Cleanup shell support
     # Enable shell support, bash is always enabled
-    # fish.enable = true;
+    fish.enable = true;
     zsh.enable = true;
 
     # nix-ld = {
