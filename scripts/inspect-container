@@ -152,6 +152,88 @@ lint_quadlets() {
     fi
   done
 
+  # 4. Check Healthcheck and systemd readiness configuration
+  for c in $container_files; do
+    local c_name
+    c_name=$(basename "$c" .container)
+    local image
+    image=$(grep -E "^Image=" "$c" 2>/dev/null | head -n1 | cut -d'=' -f2- || true)
+    local notify
+    notify=$(grep -E "^Notify=" "$c" 2>/dev/null | head -n1 | cut -d'=' -f2- || true)
+    local h_cmd
+    h_cmd=$(grep -E "^HealthCmd=" "$c" 2>/dev/null | head -n1 | cut -d'=' -f2- || true)
+    local h_startup_cmd
+    h_startup_cmd=$(grep -E "^HealthStartupCmd=" "$c" 2>/dev/null | head -n1 | cut -d'=' -f2- || true)
+    local h_interval
+    h_interval=$(grep -E "^HealthInterval=" "$c" 2>/dev/null | head -n1 | cut -d'=' -f2- || true)
+
+    # Check image Dockerfile default HEALTHCHECK if engine is available locally
+    local img_dockerfile_hc=""
+    if [ -n "$image" ] && command -v podman >/dev/null 2>&1; then
+      if podman image exists "$image" 2>/dev/null; then
+        local raw_img_hc
+        raw_img_hc=$(podman image inspect "$image" --format '{{if .Config.Healthcheck}}{{range .Config.Healthcheck.Test}}{{.}} {{end}}{{else}}none{{end}}' 2>/dev/null || echo "none")
+        img_dockerfile_hc=$(echo "$raw_img_hc" | sed -E 's/^[[:space:]]*CMD(-SHELL)?[[:space:]]+//' | sed 's/[[:space:]]*$//')
+        [ "$img_dockerfile_hc" = "NONE" ] && img_dockerfile_hc="none"
+
+        # Fallback to image history for OCI images (BuildKit)
+        if [ "$img_dockerfile_hc" = "none" ] || [ -z "$img_dockerfile_hc" ]; then
+          local hc_hist
+          hc_hist=$(podman history --no-trunc "$image" --format '{{.CreatedBy}}' 2>/dev/null | grep -m1 'HEALTHCHECK' || true)
+          if [ -n "$hc_hist" ]; then
+            if [[ "$hc_hist" =~ \{Test:\[ ]]; then
+              img_dockerfile_hc=$(echo "$hc_hist" | sed -E 's/.*\{Test:\[(CMD-SHELL|CMD)?[[:space:]]*([^]]+)\].*/\2/' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+            elif [[ "$hc_hist" =~ CMD ]]; then
+              img_dockerfile_hc=$(echo "$hc_hist" | sed -E 's/.*CMD(-SHELL)?[[:space:]]+//' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+            fi
+            [ "$img_dockerfile_hc" = "NONE" ] && img_dockerfile_hc="none"
+          fi
+        fi
+      fi
+    fi
+
+    # 4a. Notify=healthy without explicit HealthCmd
+    if [ "$notify" = "healthy" ] && [ -z "$h_cmd" ] && [ -z "$h_startup_cmd" ]; then
+      if [ -n "$img_dockerfile_hc" ] && [ "$img_dockerfile_hc" = "none" ]; then
+        echo -e "${RED}[FAIL]${NC} Container '${c_name}' specifies 'Notify=healthy' but neither Quadlet nor base image defines a HEALTHCHECK:"
+        echo -e "       File: $c"
+        echo -e "       Image: $image"
+        echo -e "       Note: Service will hang or fail readiness because no health probe exists."
+        ((errors++))
+      else
+        echo -e "${YELLOW}[WARN]${NC} Container '${c_name}' specifies 'Notify=healthy' but lacks explicit 'HealthCmd':"
+        echo -e "       File: $c"
+        echo -e "       Note: Service will wait for readiness; ensure the base image defines a working Dockerfile HEALTHCHECK."
+        ((warnings++))
+      fi
+    fi
+
+    # 4b. HealthStartupCmd identical to HealthCmd / Image Dockerfile HEALTHCHECK hazard
+    if [ -n "$h_cmd" ] && [ "$h_startup_cmd" = "$h_cmd" ]; then
+      echo -e "${YELLOW}[WARN]${NC} Container '${c_name}' has identical HealthCmd and HealthStartupCmd ('${h_cmd}'):"
+      echo -e "       File: $c"
+      echo -e "       Note: If the base image defines this exact command as its default Dockerfile HEALTHCHECK,"
+      echo -e "             Podman may deduplicate the startup timer and fall back to HealthInterval."
+      ((warnings++))
+    fi
+
+    if [ -n "$h_startup_cmd" ] && [ -n "$img_dockerfile_hc" ] && [ "$img_dockerfile_hc" != "none" ] && [ "$h_startup_cmd" = "$img_dockerfile_hc" ]; then
+      echo -e "${RED}[FAIL]${NC} Container '${c_name}' has HealthStartupCmd matching base image Dockerfile HEALTHCHECK ('${img_dockerfile_hc}'):"
+      echo -e "       File: $c"
+      echo -e "       Image: $image"
+      echo -e "       Note: Podman deduplicates identical startup commands and skips creating the startup timer!"
+      ((errors++))
+    fi
+
+    # 4c. Long HealthInterval without HealthStartupCmd
+    if [[ "$h_interval" =~ ^([2-9][0-9]*m|[0-9]{3,}s) ]] && [ -z "$h_startup_cmd" ]; then
+      echo -e "${YELLOW}[WARN]${NC} Container '${c_name}' defines long HealthInterval (${h_interval}) without HealthStartupCmd:"
+      echo -e "       File: $c"
+      echo -e "       Note: Any initial probe failure during slow boot will delay systemd readiness for that full interval."
+      ((warnings++))
+    fi
+  done
+
   echo ""
   echo "================================================="
   echo -e "Lint complete: ${RED}${errors} error(s)${NC}, ${YELLOW}${warnings} warning(s)${NC}."
@@ -209,6 +291,33 @@ audit_dirs() {
 # -----------------------------------------------------------------------------
 # Mode 3: Running Containers Inspection (Local or Remote)
 # -----------------------------------------------------------------------------
+format_duration() {
+  local val="$1"
+  [ -z "$val" ] && echo "" && return
+  if [[ "$val" =~ ^[0-9]+$ ]]; then
+    if [ "$val" -eq 0 ]; then
+      echo "0s"
+      return
+    fi
+    if [ "$val" -ge 1000000000 ]; then
+      local sec=$((val / 1000000000))
+      if [ "$sec" -ge 60 ] && [ $((sec % 60)) -eq 0 ]; then
+        echo "$((sec / 60))m"
+      elif [ "$sec" -ge 60 ]; then
+        echo "$((sec / 60))m$((sec % 60))s"
+      else
+        echo "${sec}s"
+      fi
+    elif [ "$val" -ge 1000000 ]; then
+      echo "$((val / 1000000))ms"
+    else
+      echo "${val}ns"
+    fi
+  else
+    echo "$val"
+  fi
+}
+
 pad_colored() {
   local text="$1"
   local width="$2"
@@ -278,15 +387,82 @@ inspect_local_containers() {
     host_user=$($cli top "$c" user huser 2>/dev/null | tail -n +2 | head -n 1 | awk '{print $1 " -> " $2}' || echo "n/a")
 
     # 1. Inspect Docker/Podman runtime health check
-    local health_status health_cmd
+    local health_status health_cmd health_interval health_timeout health_retries
     health_status=$($cli inspect "$c" --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' 2>/dev/null || echo "none")
     [ -z "$health_status" ] && health_status="none"
 
-    health_cmd=$($cli inspect "$c" --format '{{if .Config.Healthcheck}}{{range .Config.Healthcheck.Test}}{{.}} {{end}}{{else}}none{{end}}' 2>/dev/null || echo "none")
-    health_cmd=$(echo "$health_cmd" | sed -E 's/^[[:space:]]*CMD(-SHELL)?[[:space:]]+//' | sed 's/[[:space:]]*$//')
-    [ -z "$health_cmd" ] && health_cmd="none"
+    local raw_hc_info
+    raw_hc_info=$($cli inspect "$c" --format '{{if .Config.Healthcheck}}{{range .Config.Healthcheck.Test}}{{.}} {{end}}|{{.Config.Healthcheck.Interval}}|{{.Config.Healthcheck.Timeout}}|{{.Config.Healthcheck.Retries}}{{else}}none{{end}}' 2>/dev/null || echo "none")
+    health_cmd="none"
+    if [ -n "$raw_hc_info" ] && [ "$raw_hc_info" != "none" ]; then
+      local raw_htest raw_hint raw_hto raw_hret
+      IFS='|' read -r raw_htest raw_hint raw_hto raw_hret <<< "$raw_hc_info"
+      health_cmd=$(echo "$raw_htest" | sed -E 's/^[[:space:]]*CMD(-SHELL)?[[:space:]]+//' | sed 's/[[:space:]]*$//')
+      [ -z "$health_cmd" ] && health_cmd="none"
+      health_interval=$(format_duration "$raw_hint")
+      health_timeout=$(format_duration "$raw_hto")
+      health_retries="$raw_hret"
+    fi
 
-    # 2. Check for wget, curl, python, and node availability inside the container
+    # 2. Inspect Podman startup health check (StartupHealthCheck)
+    local startup_cmd="none" startup_interval="" startup_retries=""
+    local raw_startup_info
+    raw_startup_info=$($cli inspect "$c" --format '{{if .Config.StartupHealthCheck}}{{range .Config.StartupHealthCheck.Test}}{{.}} {{end}}|{{.Config.StartupHealthCheck.Interval}}|{{.Config.StartupHealthCheck.Retries}}{{else}}none{{end}}' 2>/dev/null || echo "none")
+    if [ -n "$raw_startup_info" ] && [ "$raw_startup_info" != "none" ]; then
+      local raw_stest raw_sint raw_sret
+      IFS='|' read -r raw_stest raw_sint raw_sret <<< "$raw_startup_info"
+      startup_cmd=$(echo "$raw_stest" | sed -E 's/^[[:space:]]*CMD(-SHELL)?[[:space:]]+//' | sed 's/[[:space:]]*$//')
+      [ -z "$startup_cmd" ] && startup_cmd="none"
+      startup_interval=$(format_duration "$raw_sint")
+      startup_retries="$raw_sret"
+    fi
+
+    # 3. Inspect Base Image Dockerfile default HEALTHCHECK
+    local img_ref img_default_hc="none" img_default_interval="" img_default_timeout="" img_default_retries=""
+    img_ref=$($cli inspect "$c" --format '{{.Config.Image}}' 2>/dev/null || echo "")
+    [ -z "$img_ref" ] && img_ref=$($cli inspect "$c" --format '{{.Image}}' 2>/dev/null || echo "")
+    if [ -n "$img_ref" ]; then
+      local raw_img_hc
+      raw_img_hc=$($cli image inspect "$img_ref" --format '{{if .Config.Healthcheck}}{{range .Config.Healthcheck.Test}}{{.}} {{end}}|{{.Config.Healthcheck.Interval}}|{{.Config.Healthcheck.Timeout}}|{{.Config.Healthcheck.Retries}}{{else}}none{{end}}' 2>/dev/null || echo "none")
+      if [ -n "$raw_img_hc" ] && [ "$raw_img_hc" != "none" ]; then
+        local raw_itest raw_iint raw_ito raw_iret
+        IFS='|' read -r raw_itest raw_iint raw_ito raw_iret <<< "$raw_img_hc"
+        img_default_hc=$(echo "$raw_itest" | sed -E 's/^[[:space:]]*CMD(-SHELL)?[[:space:]]+//' | sed 's/[[:space:]]*$//')
+        [ -z "$img_default_hc" ] && img_default_hc="none"
+        img_default_interval=$(format_duration "$raw_iint")
+        img_default_timeout=$(format_duration "$raw_ito")
+        img_default_retries="$raw_iret"
+      fi
+
+      # Fallback to image history for OCI images (BuildKit)
+      if [ "$img_default_hc" = "none" ]; then
+        local hc_hist
+        hc_hist=$($cli history --no-trunc "$img_ref" --format '{{.CreatedBy}}' 2>/dev/null | grep -m1 'HEALTHCHECK' || true)
+        if [ -n "$hc_hist" ]; then
+          if [[ "$hc_hist" =~ \{Test:\[ ]]; then
+            local raw_cmd
+            raw_cmd=$(echo "$hc_hist" | sed -E 's/.*\{Test:\[(CMD-SHELL|CMD)?[[:space:]]*([^]]+)\].*/\2/' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+            if [ -n "$raw_cmd" ] && [ "$raw_cmd" != "NONE" ]; then
+              img_default_hc="$raw_cmd"
+              img_default_interval=$(echo "$hc_hist" | grep -oE '(^|[[:space:]])Interval:[^ }]+' | sed -E 's/.*Interval://' || true)
+              img_default_timeout=$(echo "$hc_hist" | grep -oE 'Timeout:[^ }]+' | cut -d: -f2 || true)
+              img_default_retries=$(echo "$hc_hist" | grep -oE 'Retries:[^ }]+' | cut -d: -f2 || true)
+            fi
+          elif [[ "$hc_hist" =~ CMD ]]; then
+            local raw_cmd
+            raw_cmd=$(echo "$hc_hist" | sed -E 's/.*CMD(-SHELL)?[[:space:]]+//' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+            if [ -n "$raw_cmd" ] && [ "$raw_cmd" != "NONE" ]; then
+              img_default_hc="$raw_cmd"
+              img_default_interval=$(echo "$hc_hist" | grep -oE '\--interval=[^ ]+' | cut -d= -f2 || true)
+              img_default_timeout=$(echo "$hc_hist" | grep -oE '\--timeout=[^ ]+' | cut -d= -f2 || true)
+              img_default_retries=$(echo "$hc_hist" | grep -oE '\--retries=[^ ]+' | cut -d= -f2 || true)
+            fi
+          fi
+        fi
+      fi
+    fi
+
+    # 4. Check for wget, curl, python, and node availability inside the container
     local has_wget has_curl has_python has_node
     has_wget=$($cli exec "$c" sh -c 'command -v wget >/dev/null 2>&1 && echo yes || echo no' 2>/dev/null || echo "n/a")
     has_curl=$($cli exec "$c" sh -c 'command -v curl >/dev/null 2>&1 && echo yes || echo no' 2>/dev/null || echo "n/a")
@@ -302,7 +478,18 @@ inspect_local_containers() {
 
       local c_details=""
       if [ "$health_cmd" != "none" ]; then
-        c_details+=$'\n'"- **Healthcheck**: \`${health_cmd}\` (status: \`${health_status}\`)"
+        c_details+=$'\n'"- **Runtime Healthcheck**: \`${health_cmd}\` (status: \`${health_status}\`${health_interval:+, interval: \`${health_interval}\`}${health_retries:+, retries: \`${health_retries}\`})"
+      fi
+      if [ "$startup_cmd" != "none" ]; then
+        c_details+=$'\n'"- **Startup Healthcheck**: \`${startup_cmd}\`${startup_interval:+, interval: \`${startup_interval}\`}${startup_retries:+, retries: \`${startup_retries}\`}"
+      fi
+      if [ "$img_default_hc" != "none" ]; then
+        c_details+=$'\n'"- **Image Dockerfile HEALTHCHECK**: \`${img_default_hc}\`${img_default_interval:+, interval: \`${img_default_interval}\`}${img_default_retries:+, retries: \`${img_default_retries}\`}"
+        if [ "$startup_cmd" != "none" ] && [ "$startup_cmd" = "$img_default_hc" ]; then
+          c_details+=$'\n'"  - ⚠️ **HAZARD**: Startup command is identical to image Dockerfile default. Podman deduplicates this and skips creating the startup timer!"
+        fi
+      else
+        c_details+=$'\n'"- **Image Dockerfile HEALTHCHECK**: *none defined in Dockerfile*"
       fi
 
       local mounts=""
@@ -371,9 +558,22 @@ inspect_local_containers() {
       printf "%-18s %-16s\n" "$inside_desc" "$host_user"
 
       if [ "$health_cmd" != "none" ]; then
-        echo -e "   ↳ Healthcheck: ${health_cmd} (status: ${health_color}${health_status}${NC})"
+        echo -e "   ↳ Runtime Healthcheck: ${health_cmd} (status: ${health_color}${health_status}${NC}${health_interval:+, interval: ${health_interval}}${health_retries:+, retries: ${health_retries}})"
       elif [ "$health_status" != "none" ]; then
-        echo -e "   ↳ Healthcheck: [none configured] (status: ${health_color}${health_status}${NC})"
+        echo -e "   ↳ Runtime Healthcheck: [none configured] (status: ${health_color}${health_status}${NC})"
+      fi
+
+      if [ "$startup_cmd" != "none" ]; then
+        echo -e "   ↳ Startup Healthcheck: ${startup_cmd}${startup_interval:+, interval: ${startup_interval}}${startup_retries:+, retries: ${startup_retries}}"
+      fi
+
+      if [ "$img_default_hc" != "none" ]; then
+        echo -e "   ↳ Image Dockerfile HC: ${img_default_hc}${img_default_interval:+, interval: ${img_default_interval}}${img_default_retries:+, retries: ${img_default_retries}}"
+        if [ "$startup_cmd" != "none" ] && [ "$startup_cmd" = "$img_default_hc" ]; then
+          echo -e "      ${RED}[!] HAZARD: Startup command matches image Dockerfile default! Podman will skip the startup timer!${NC}"
+        fi
+      else
+        echo -e "   ↳ Image Dockerfile HC: [none defined in image Dockerfile]"
       fi
 
       $cli inspect "$c" --format '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}|{{.Destination}}|{{.Mode}}{{println}}{{end}}{{end}}' 2>/dev/null | while IFS='|' read -r src dst mode; do

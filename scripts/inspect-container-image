@@ -162,6 +162,33 @@ if [ -z "$CLI" ]; then
   exit 1
 fi
 
+format_duration() {
+  local val="$1"
+  [ -z "$val" ] && echo "" && return
+  if [[ "$val" =~ ^[0-9]+$ ]]; then
+    if [ "$val" -eq 0 ]; then
+      echo "0s"
+      return
+    fi
+    if [ "$val" -ge 1000000000 ]; then
+      local sec=$((val / 1000000000))
+      if [ "$sec" -ge 60 ] && [ $((sec % 60)) -eq 0 ]; then
+        echo "$((sec / 60))m"
+      elif [ "$sec" -ge 60 ]; then
+        echo "$((sec / 60))m$((sec % 60))s"
+      else
+        echo "${sec}s"
+      fi
+    elif [ "$val" -ge 1000000 ]; then
+      echo "$((val / 1000000))ms"
+    else
+      echo "${val}ns"
+    fi
+  else
+    echo "$val"
+  fi
+}
+
 # Main analysis logic
 generate_report() {
   local target_desc="${REMOTE_HOST:-localhost}"
@@ -173,15 +200,15 @@ generate_report() {
     echo ""
     echo "*Generated on $timestamp via \`$CLI\` on \`$target_desc\`*"
     echo ""
-    echo "| Image | Config User | Inside (UID:GID) | Shell | Wget | Curl | Py | Node | Ports | Healthcheck |"
+    echo "| Image | Config User | Inside (UID:GID) | Shell | Wget | Curl | Py | Node | Ports | Dockerfile HEALTHCHECK |"
     echo "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
   else
     echo "================================================================================================================================="
     echo " Container Image Tooling & Capability Report"
     echo " Host: $target_desc | Engine: $CLI | Date: $timestamp"
     echo "================================================================================================================================="
-    printf "%-32s %-12s %-12s %-6s %-5s %-5s %-4s %-5s %-14s %-18s\n" \
-      "IMAGE" "USER" "INSIDE" "SHELL" "WGET" "CURL" "PY" "NODE" "PORTS" "HEALTHCHECK"
+    printf "%-32s %-12s %-12s %-6s %-5s %-5s %-4s %-5s %-14s %-22s\n" \
+      "IMAGE" "USER" "INSIDE" "SHELL" "WGET" "CURL" "PY" "NODE" "PORTS" "DOCKERFILE HEALTHCHECK"
     echo "================================================================================================================================="
   fi
 
@@ -201,14 +228,14 @@ generate_report() {
       if [ "$OUTPUT_FORMAT" = "md" ]; then
         echo "| \`$img\` | *error* | *inspect failed* | - | - | - | - | - | - | - |"
       else
-        printf "%-32s %-12s %-12s %-6s %-5s %-5s %-4s %-5s %-14s %-18s\n" \
+        printf "%-32s %-12s %-12s %-6s %-5s %-5s %-4s %-5s %-14s %-22s\n" \
           "${img:0:31}" "ERR" "ERR" "-" "-" "-" "-" "-" "-" "inspect failed"
       fi
       continue
     fi
 
     # Extract metadata fields via python/jq or sed fallback
-    local cfg_user exposed_ports health_test entrypoint cmd
+    local cfg_user exposed_ports entrypoint cmd
     cfg_user=$(echo "$inspect_json" | grep -m1 '"User":' | sed -E 's/.*"User":[[:space:]]*"([^"]*)".*/\1/' || true)
     [ -z "$cfg_user" ] && cfg_user="root (0)"
 
@@ -216,12 +243,61 @@ generate_report() {
     exposed_ports=$(echo "$inspect_json" | grep -E '"[0-9]+/(tcp|udp)":' | sed -E 's/.*"([0-9]+\/(tcp|udp))":.*/\1/' | paste -sd ',' - || true)
     [ -z "$exposed_ports" ] && exposed_ports="none"
 
-    # Healthcheck test
-    health_test=$(echo "$inspect_json" | grep -A 5 '"Healthcheck":' | grep -m1 '"Test":' | sed -E 's/.*"Test":[[:space:]]*\[(.*)\].*/\1/' | tr -d '"' | sed 's/^[[:space:]]*//' || true)
+    # Entrypoint & Cmd
+    entrypoint=$(echo "$inspect_json" | grep -A 5 '"Entrypoint":' | grep -F -m1 '"[' | tr -d '[]"\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' || echo "none")
+    cmd=$(echo "$inspect_json" | grep -A 5 '"Cmd":' | grep -F -m1 '"[' | tr -d '[]"\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' || echo "none")
+
+    # Dockerfile default HEALTHCHECK via engine inspect format
+    local raw_hc_info
+    raw_hc_info=$(run_cmd "$CLI image inspect \"$img\" --format '{{if .Config.Healthcheck}}{{range .Config.Healthcheck.Test}}{{.}} {{end}}|{{.Config.Healthcheck.Interval}}|{{.Config.Healthcheck.Timeout}}|{{.Config.Healthcheck.StartPeriod}}|{{.Config.Healthcheck.Retries}}{{else}}none{{end}}' 2>/dev/null" || true)
+
+    local health_cmd="none" health_interval="" health_timeout="" health_start_period="" health_retries=""
     local has_healthcheck="none"
-    if [ -n "$health_test" ]; then
-      has_healthcheck="${health_test//CMD-SHELL, /}"
-      has_healthcheck="${has_healthcheck//CMD, /}"
+    if [ -n "$raw_hc_info" ] && [ "$raw_hc_info" != "none" ]; then
+      local raw_test raw_int raw_to raw_sp raw_ret
+      IFS='|' read -r raw_test raw_int raw_to raw_sp raw_ret <<< "$raw_hc_info"
+      health_cmd=$(echo "$raw_test" | sed -E 's/^[[:space:]]*CMD(-SHELL)?[[:space:]]+//' | sed 's/[[:space:]]*$//')
+      [ -z "$health_cmd" ] && health_cmd="none"
+      if [ "$health_cmd" != "none" ] && [ "$health_cmd" != "NONE" ]; then
+        has_healthcheck="$health_cmd"
+        health_interval=$(format_duration "$raw_int")
+        health_timeout=$(format_duration "$raw_to")
+        health_start_period=$(format_duration "$raw_sp")
+        health_retries="$raw_ret"
+      else
+        has_healthcheck="none"
+      fi
+    fi
+
+    # Fallback to image history if .Config.Healthcheck is not populated (standard for OCI images built with BuildKit)
+    if [ "$has_healthcheck" = "none" ]; then
+      local hc_hist
+      hc_hist=$(run_cmd "$CLI history --no-trunc \"$img\" --format '{{.CreatedBy}}' 2>/dev/null | grep -m1 'HEALTHCHECK'" || true)
+      if [ -n "$hc_hist" ]; then
+        if [[ "$hc_hist" =~ \{Test:\[ ]]; then
+          local raw_cmd
+          raw_cmd=$(echo "$hc_hist" | sed -E 's/.*\{Test:\[(CMD-SHELL|CMD)?[[:space:]]*([^]]+)\].*/\2/' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+          if [ -n "$raw_cmd" ] && [ "$raw_cmd" != "NONE" ]; then
+            health_cmd="$raw_cmd"
+            has_healthcheck="$health_cmd"
+            health_interval=$(echo "$hc_hist" | grep -oE '(^|[[:space:]])Interval:[^ }]+' | sed -E 's/.*Interval://' || true)
+            health_timeout=$(echo "$hc_hist" | grep -oE 'Timeout:[^ }]+' | cut -d: -f2 || true)
+            health_start_period=$(echo "$hc_hist" | grep -oE 'StartPeriod:[^ }]+' | cut -d: -f2 || true)
+            health_retries=$(echo "$hc_hist" | grep -oE 'Retries:[^ }]+' | cut -d: -f2 || true)
+          fi
+        elif [[ "$hc_hist" =~ CMD ]]; then
+          local raw_cmd
+          raw_cmd=$(echo "$hc_hist" | sed -E 's/.*CMD(-SHELL)?[[:space:]]+//' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+          if [ -n "$raw_cmd" ] && [ "$raw_cmd" != "NONE" ]; then
+            health_cmd="$raw_cmd"
+            has_healthcheck="$health_cmd"
+            health_interval=$(echo "$hc_hist" | grep -oE '\--interval=[^ ]+' | cut -d= -f2 || true)
+            health_timeout=$(echo "$hc_hist" | grep -oE '\--timeout=[^ ]+' | cut -d= -f2 || true)
+            health_start_period=$(echo "$hc_hist" | grep -oE '\--start-period=[^ ]+' | cut -d= -f2 || true)
+            health_retries=$(echo "$hc_hist" | grep -oE '\--retries=[^ ]+' | cut -d= -f2 || true)
+          fi
+        fi
+      fi
     fi
 
     # Probe inside ephemeral container
@@ -281,8 +357,11 @@ generate_report() {
     fi
 
     local short_health="$has_healthcheck"
-    if [ ${#short_health} -gt 17 ]; then
-      short_health="${short_health:0:15}.."
+    if [ "$has_healthcheck" != "none" ] && [ -n "$health_interval" ]; then
+      short_health="${has_healthcheck} (${health_interval})"
+    fi
+    if [ ${#short_health} -gt 21 ]; then
+      short_health="${short_health:0:19}.."
     fi
 
     local short_ports="$exposed_ports"
@@ -291,9 +370,19 @@ generate_report() {
     fi
 
     if [ "$OUTPUT_FORMAT" = "md" ]; then
-      echo "| \`$img\` | \`$cfg_user\` | \`$inside_id\` | \`$has_shell\` | $has_wget | $has_curl | $has_py | $has_node | \`$exposed_ports\` | \`$has_healthcheck\` |"
+      echo "| \`$img\` | \`$cfg_user\` | \`$inside_id\` | \`$has_shell\` | $has_wget | $has_curl | $has_py | $has_node | \`$exposed_ports\` | \`$short_health\` |"
 
       # Append details
+      local hc_md_block="- **Dockerfile Default HEALTHCHECK**: \`none\`"
+      if [ "$has_healthcheck" != "none" ]; then
+        hc_md_block=$(cat <<EOF
+- **Dockerfile Default HEALTHCHECK**: \`$health_cmd\`
+  - Interval: \`${health_interval:-default}\` | Timeout: \`${health_timeout:-default}\` | Start Period: \`${health_start_period:-0s}\` | Retries: \`${health_retries:-3}\`
+  - ⚠️ **Notice**: Image defines a built-in HEALTHCHECK. In Quadlet, if setting \`HealthStartupCmd\`, avoid setting it to the identical command string (which can bypass Podman's startup timer), or prefer an HTTP endpoint check (wget/curl).
+EOF
+)
+      fi
+
       md_details+="$(cat <<EOF
 
 <details>
@@ -308,13 +397,20 @@ generate_report() {
   - \`curl\`: $has_curl
   - \`python3\`: $has_py
   - \`node\`: $has_node
-- **Built-in Healthcheck**: \`$has_healthcheck\`
+${hc_md_block}
 </details>
 EOF
 )"
     else
-      printf "%-32s %-12s %-12s %-6s %-5s %-5s %-4s %-5s %-14s %-18s\n" \
+      printf "%-32s %-12s %-12s %-6s %-5s %-5s %-4s %-5s %-14s %-22s\n" \
         "$short_img" "$cfg_user" "$inside_id" "$has_shell" "$has_wget" "$has_curl" "$has_py" "$has_node" "$short_ports" "$short_health"
+
+      if [ "$has_healthcheck" != "none" ]; then
+        if [ "$VERBOSE" = true ]; then
+          echo -e "   ${CYAN}↳ Dockerfile HEALTHCHECK:${NC} ${health_cmd}"
+          echo -e "     Timing: interval=${health_interval:-default}, timeout=${health_timeout:-default}, start-period=${health_start_period:-0s}, retries=${health_retries:-3}"
+        fi
+      fi
     fi
   done
 
