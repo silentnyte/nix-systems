@@ -82,6 +82,8 @@
       systemConfig = ./systems/${systemInfo.systemName}/configuration.nix;
       userConfigs = lib.genAttrs systemInfo.users (
         username: {
+          home.username = lib.mkForce username;
+          home.homeDirectory = lib.mkForce "${systemInfo.homeRootDir}/${username}";
           imports = [./systems/${systemInfo.systemName}/home-${username}.nix];
           # Pass user metadata directly into the module scope
           _module.args.hmUser = usersInfo.${username};
