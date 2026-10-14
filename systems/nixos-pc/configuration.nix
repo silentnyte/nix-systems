@@ -19,7 +19,6 @@
     "nsNodeExporter"
     "nsPersistence"
     "nsPodman"
-    # "nsRestic"
     "nsVscodeServer"
   ];
 
