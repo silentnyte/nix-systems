@@ -357,6 +357,81 @@ lib: pkgs: {
       results = map processSourceHost sourceHosts;
     in
       foldl recursiveUpdate localDashboards results;
+
+    # Scrapes database backup definitions from all active containers for a user/host
+    getBackupDatabases = localHMConfig: let
+      containers = localHMConfig.virtualisation.quadlet.containers or {};
+      enabledBackups =
+        filterAttrs (
+          _name: c:
+            c.backup-ext.enable or false
+        )
+        containers;
+
+      postgresContainers =
+        enabledBackups
+        |> filterAttrs (_name: c: c.backup-ext.type == "postgres")
+        |> mapAttrsToList (name: c: {
+          inherit name;
+          inherit (c.backup-ext) user;
+        });
+
+      sqliteDatabases =
+        enabledBackups
+        |> filterAttrs (_name: c: c.backup-ext.type == "sqlite")
+        |> mapAttrsToList (
+          name: c:
+            map (path: {
+              inherit name path;
+            })
+            c.backup-ext.paths
+        )
+        |> concatLists;
+    in {
+      inherit postgresContainers sqliteDatabases;
+    };
+
+    # Generates database dump scripts, paths, and hooks for BorgBackup jobs
+    mkDatabaseDumpHooks = {
+      pkgs,
+      dumpDir,
+      localHMConfig,
+      user ? "vops",
+    }: let
+      dbs = getBackupDatabases localHMConfig;
+      hasPostgres = dbs.postgresContainers != [];
+      hasSqlite = dbs.sqliteDatabases != [];
+      hasDumps = hasPostgres || hasSqlite;
+
+      dumpScript = pkgs.writeShellScript "borg-db-dump" ''
+        set -euo pipefail
+        mkdir -p "${dumpDir}"
+        rm -rf "${dumpDir}"/*
+        TARGET_UID=$(${pkgs.coreutils}/bin/id -u ${user} 2>/dev/null || echo 1000)
+
+        ${concatMapStringsSep "\n" (pg: ''
+          if ${pkgs.util-linux}/bin/runuser -u ${user} -- env XDG_RUNTIME_DIR=/run/user/$TARGET_UID ${pkgs.podman}/bin/podman ps --format '{{.Names}}' 2>/dev/null | ${pkgs.gnugrep}/bin/grep -qw "${pg.name}"; then
+            echo "Dumping PostgreSQL container: ${pg.name}..."
+            ${pkgs.util-linux}/bin/runuser -u ${user} -- env XDG_RUNTIME_DIR=/run/user/$TARGET_UID ${pkgs.podman}/bin/podman exec "${pg.name}" pg_dumpall -U "${pg.user}" | ${pkgs.gzip}/bin/gzip -9 > "${dumpDir}/postgres_${pg.name}.sql.gz"
+          fi
+        '') dbs.postgresContainers}
+
+        ${concatMapStringsSep "\n" (db: ''
+          for f in ${db.path}; do
+            if [ -f "$f" ]; then
+              echo "Dumping SQLite database: $f..."
+              ${pkgs.sqlite}/bin/sqlite3 "$f" ".backup '${dumpDir}/sqlite_${db.name}_$(basename "$f")'"
+            fi
+          done
+        '') dbs.sqliteDatabases}
+      '';
+    in {
+      inherit hasDumps dumpDir;
+      paths = optional hasDumps dumpDir;
+      readWritePaths = optional hasDumps dumpDir;
+      preHook = optionalString hasDumps "${dumpScript}";
+      postHook = optionalString hasDumps "rm -rf '${dumpDir}'/*";
+    };
   };
 
   # Import user configuration sets
