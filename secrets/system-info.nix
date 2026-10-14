@@ -25,6 +25,7 @@
         system = "x86_64-linux";
         hostIP = "192.0.2.10";
         subdomain = "pvevm";
+        borgPublicKey = "";
       };
 
     vps =
@@ -33,6 +34,7 @@
         system = "x86_64-linux";
         hostIP = "192.0.2.10";
         subdomain = "vps";
+        borgPublicKey = "";
       };
 
     wsl =
@@ -49,6 +51,7 @@
         system = "aarch64-linux";
         hostIP = "192.0.2.10";
         subdomain = "m1s";
+        borgPublicKey = "";
       };
 
     # rpi = defaultSystem // {
