@@ -410,20 +410,22 @@ lib: pkgs: {
         TARGET_UID=$(${pkgs.coreutils}/bin/id -u ${user} 2>/dev/null || echo 1000)
 
         ${concatMapStringsSep "\n" (pg: ''
-          if ${pkgs.util-linux}/bin/runuser -u ${user} -- env XDG_RUNTIME_DIR=/run/user/$TARGET_UID ${pkgs.podman}/bin/podman ps --format '{{.Names}}' 2>/dev/null | ${pkgs.gnugrep}/bin/grep -qw "${pg.name}"; then
-            echo "Dumping PostgreSQL container: ${pg.name}..."
-            ${pkgs.util-linux}/bin/runuser -u ${user} -- env XDG_RUNTIME_DIR=/run/user/$TARGET_UID ${pkgs.podman}/bin/podman exec "${pg.name}" pg_dumpall -U "${pg.user}" | ${pkgs.gzip}/bin/gzip -9 > "${dumpDir}/postgres_${pg.name}.sql.gz"
-          fi
-        '') dbs.postgresContainers}
+            if ${pkgs.util-linux}/bin/runuser -u ${user} -- env XDG_RUNTIME_DIR=/run/user/$TARGET_UID ${pkgs.podman}/bin/podman ps --format '{{.Names}}' 2>/dev/null | ${pkgs.gnugrep}/bin/grep -qw "${pg.name}"; then
+              echo "Dumping PostgreSQL container: ${pg.name}..."
+              ${pkgs.util-linux}/bin/runuser -u ${user} -- env XDG_RUNTIME_DIR=/run/user/$TARGET_UID ${pkgs.podman}/bin/podman exec "${pg.name}" pg_dumpall -U "${pg.user}" | ${pkgs.gzip}/bin/gzip -9 > "${dumpDir}/postgres_${pg.name}.sql.gz"
+            fi
+          '')
+          dbs.postgresContainers}
 
         ${concatMapStringsSep "\n" (db: ''
-          for f in ${db.path}; do
-            if [ -f "$f" ]; then
-              echo "Dumping SQLite database: $f..."
-              ${pkgs.sqlite}/bin/sqlite3 "$f" ".backup '${dumpDir}/sqlite_${db.name}_$(basename "$f")'"
-            fi
-          done
-        '') dbs.sqliteDatabases}
+            for f in ${db.path}; do
+              if [ -f "$f" ]; then
+                echo "Dumping SQLite database: $f..."
+                ${pkgs.sqlite}/bin/sqlite3 "$f" ".backup '${dumpDir}/sqlite_${db.name}_$(basename "$f")'"
+              fi
+            done
+          '')
+          dbs.sqliteDatabases}
       '';
     in {
       inherit hasDumps dumpDir;
@@ -432,6 +434,60 @@ lib: pkgs: {
       preHook = optionalString hasDumps "${dumpScript}";
       postHook = optionalString hasDumps "rm -rf '${dumpDir}'/*";
     };
+
+    # Generates a generic ntfy notification script for batch jobs, systemd services, or hooks
+    mkJobNotify = {
+      pkgs,
+      config,
+      systemInfo,
+      defaultService ? "Job",
+      defaultTag ? "job",
+      topic ? "alerts",
+      extraResolveScript ? "",
+    }:
+      pkgs.writeShellScript "job-notify" ''
+        JOB="''${1:-task}"
+        STATUS="''${2:-0}"
+        TAG="''${3:-${defaultTag}}"
+        SERVICE="''${4:-${defaultService}}"
+        TOPIC="''${5:-${topic}}"
+        START="''${START_TIME:-}"
+        DUR=""
+        if [ -n "$START" ]; then
+          DUR=" in $(( $(date +%s) - START ))s"
+        fi
+
+        TOKEN=$(cat "${config.sops.secrets."ntfy/ntfy_admin_token".path}" 2>/dev/null || true)
+        AUTH_HEADER=()
+        if [ -n "$TOKEN" ]; then
+          AUTH_HEADER=(-H "Authorization: Bearer $TOKEN")
+        fi
+
+        RESOLVE_ARG=()
+        ${extraResolveScript}
+        RESOLVE_FLAGS=()
+        if [ ''${#RESOLVE_ARG[@]} -gt 0 ]; then
+          RESOLVE_FLAGS=("''${RESOLVE_ARG[@]}")
+        fi
+
+        if [ "$STATUS" -eq 0 ]; then
+          ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 10 --retry 2 -fsS \
+            "''${RESOLVE_FLAGS[@]}" \
+            "''${AUTH_HEADER[@]}" \
+            -H "Title: $SERVICE Success: $JOB on ${config.networking.hostName}" \
+            -H "Tags: white_check_mark,$TAG" -H "Priority: default" \
+            -d "$SERVICE job '$JOB' on ${config.networking.hostName} completed successfully$DUR." \
+            "https://ntfy.${systemInfo.domain}/$TOPIC" || true
+        else
+          ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 10 --retry 2 -fsS \
+            "''${RESOLVE_FLAGS[@]}" \
+            "''${AUTH_HEADER[@]}" \
+            -H "Title: $SERVICE Failure: $JOB on ${config.networking.hostName}" \
+            -H "Tags: warning,$TAG" -H "Priority: high" \
+            -d "$SERVICE job '$JOB' on ${config.networking.hostName} failed with exit code $STATUS after$DUR." \
+            "https://ntfy.${systemInfo.domain}/$TOPIC" || true
+        fi
+      '';
   };
 
   # Import user configuration sets

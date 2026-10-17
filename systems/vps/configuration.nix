@@ -1,15 +1,14 @@
 {
-  config,
-  lib,
   pkgs,
+  lib,
   systemInfo,
-  systemsConfig,
   ...
 }: {
   imports = [
     # Include the results of the hardware scan.
     ./hardware-configuration.nix
     ./disko.nix
+    ./borgbackup.nix
   ];
 
   # Enable unprivileged ports for use with containers
@@ -50,93 +49,6 @@
       };
     }
   ];
-
-  # BorgBackup Configuration
-  services.borgbackup.jobs = let
-    dbHooks = lib.myLib.mkDatabaseDumpHooks {
-      inherit pkgs;
-      dumpDir = "${systemInfo.persistBackupDir}/dumps";
-      localHMConfig = config.home-manager.users.vops;
-    };
-    notify = pkgs.writeShellScript "borg-notify" ''
-      JOB="''${1:-backup}"; STATUS="''${2:-0}"; DUR="$(( $(date +%s) - START_TIME ))s"
-      TOKEN=$(cat "${config.sops.secrets."ntfy/ntfy_admin_token".path}" 2>/dev/null || true)
-      AUTH_HEADER=()
-      if [ -n "$TOKEN" ]; then
-        AUTH_HEADER=(-H "Authorization: Bearer $TOKEN")
-      fi
-
-      M1S_IP=$(getent hosts "${lib.toLower systemsConfig.m1s.hostName}.ts.${systemInfo.domain}" | ${pkgs.gawk}/bin/awk '{print $1}' || echo "100.64.0.1")
-      M1S_IP="''${M1S_IP:-100.64.0.1}"
-      RESOLVE_ARG=(--resolve "ntfy.${systemInfo.domain}:443:$M1S_IP")
-
-      if [ "$STATUS" -eq 0 ]; then
-        ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 10 --retry 2 -fsS \
-          "''${RESOLVE_ARG[@]}" \
-          "''${AUTH_HEADER[@]}" \
-          -H "Title: BorgBackup Success: $JOB on ${config.networking.hostName}" \
-          -H "Tags: white_check_mark,backup" -H "Priority: default" \
-          -d "Backup job '$JOB' on ${config.networking.hostName} completed successfully in $DUR." \
-          "https://ntfy.${systemInfo.domain}/alerts" || true
-      else
-        ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 10 --retry 2 -fsS \
-          "''${RESOLVE_ARG[@]}" \
-          "''${AUTH_HEADER[@]}" \
-          -H "Title: BorgBackup Failure: $JOB on ${config.networking.hostName}" \
-          -H "Tags: warning,backup" -H "Priority: high" \
-          -d "Backup job '$JOB' on ${config.networking.hostName} failed with exit code $STATUS after $DUR." \
-          "https://ntfy.${systemInfo.domain}/alerts" || true
-      fi
-    '';
-    base = {
-      paths = [
-        "${systemInfo.persistStorageDir}/home/vops/stacks/config"
-        "${systemInfo.persistStateDir}/home/vops/stacks/data"
-      ] ++ dbHooks.paths;
-      encryption = {
-        mode = "repokey-blake2";
-        passCommand = "cat ${config.sops.secrets."borg-vps/passphrase".path}";
-      };
-      compression = "auto,zstd";
-      dateFormat = "+%Y-%m-%dT%H:%M:%S";
-      extraArgs = "-v --show-rc";
-      failOnWarnings = false;
-      preHook = ''
-        export START_TIME=$(${pkgs.coreutils}/bin/date +%s)
-        ${dbHooks.preHook}
-      '';
-      inherit (dbHooks) readWritePaths;
-    };
-  in {
-    local = base // {
-      repo = "${systemInfo.persistBackupDir}/borg-${config.networking.hostName}";
-      startAt = "01:00";
-      extraInitArgs = ["--storage-quota=8G"];
-      prune.keep = {
-        within = "1d";
-        daily = 2;
-      };
-      postHook = ''
-        ${notify} local $exitStatus
-        ${dbHooks.postHook}
-      '';
-    };
-    remote = base // {
-      repo = "borg@${lib.toLower systemsConfig.nixos-pveVM.hostName}.ts.${systemInfo.domain}:.";
-      environment.BORG_RSH = "ssh -i ${config.sops.secrets."borg-vps/id_ed25519".path} -o StrictHostKeyChecking=accept-new";
-      startAt = "02:30";
-      prune.keep = {
-        within = "1d";
-        daily = 7;
-        weekly = 4;
-        monthly = 3;
-      };
-      postHook = ''
-        ${notify} remote $exitStatus
-        ${dbHooks.postHook}
-      '';
-    };
-  };
 
   # Networking configuration
   networking = {
