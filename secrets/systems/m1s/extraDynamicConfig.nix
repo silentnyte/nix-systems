@@ -1,8 +1,11 @@
-_: {
+{
+  systemInfo,
+  ...
+}: {
   http = {
     routers = {
       amp = {
-        rule = "Host(`amp.example.com`)";
+        rule = "Host(`amp.${systemInfo.domain}`)";
         service = "amp";
         entryPoints = ["websecure"];
         tls = {
@@ -11,14 +14,14 @@ _: {
         middlewares = ["public-chain@file"];
       };
       pve = {
-        rule = "Host(`pve.example.com`)";
+        rule = "Host(`pve.${systemInfo.domain}`)";
         service = "pve";
         entryPoints = ["websecure"];
         tls = {};
         middlewares = ["private-chain@file"];
       };
       unifi = {
-        rule = "Host(`unifi.example.com`)";
+        rule = "Host(`unifi.${systemInfo.domain}`)";
         service = "unifi";
         entryPoints = ["websecure"];
         tls = {};
@@ -30,7 +33,7 @@ _: {
       amp = {
         loadBalancer = {
           servers = [
-            {url = "http://192.0.2.10:8080";}
+            {url = "http://10.0.1.100:8080";}
           ];
         };
       };
@@ -38,7 +41,7 @@ _: {
         loadBalancer = {
           serversTransport = "insecureTransport";
           servers = [
-            {url = "https://192.0.2.10:8006";}
+            {url = "https://10.0.1.200:8006";}
           ];
         };
       };
@@ -46,7 +49,7 @@ _: {
         loadBalancer = {
           serversTransport = "insecureTransport";
           servers = [
-            {url = "https://192.0.2.10";}
+            {url = "https://10.0.1.1";}
           ];
         };
       };

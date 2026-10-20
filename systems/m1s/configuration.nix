@@ -89,33 +89,32 @@
   # This ensures Btrfs can delete subvolumes without sudo
   services.btrfs.autoScrub.enable = true;
 
+  # Fallback DNS to avoid deadlocks when blocky is down/restarting
+  services.resolved = {
+    enable = true;
+    fallbackDns = [
+      "9.9.9.9"
+      "149.112.112.112"
+    ];
+  };
+
   # Networking configuration
   networking = {
     inherit (systemInfo) hostName; # Use hostName from flake specialArgs
-    # Optional: Use with static IP configuration
-    # defaultGateway = "192.0.2.10";
+    useNetworkd = true;
+    useDHCP = false;
+
     nameservers = [
       systemInfo.hostIP
-      "1.1.1.1" # FIXME: Fallback DNS to avoid deadlocks when blocky is down/restarting
     ];
 
-    resolvconf.extraOptions = ["timeout:2"];
-
     # hosts = {
-    #   "${systemsConfig.vps.hostIP}" = ["hs.${systemInfo.domain}"];
+    #   "127.0.0.1" = [
+    #     "auth.${systemInfo.domain}"
+    #   ];
     # };
 
-    interfaces.end0 = {
-      useDHCP = true;
-
-      # Optional: Static IP configuration
-      # ipv4.addresses = [
-      #   {
-      #     address = systemInfo.hostIP;
-      #     prefixLength = 24;
-      #   }
-      # ];
-    };
+    resolvconf.extraOptions = ["timeout:2"];
 
     # CONFIG: NixOS System Firewall Configuration
     firewall = {
@@ -125,15 +124,76 @@
         80
         443
         2222
+        8123 # Home Assistant Web UI
       ];
-      allowedUDPPorts = [53];
+      allowedUDPPorts = [
+        53
+        5353 # mDNS (Matter, HomeKit, Google Cast, ESPHome)
+      ];
+      interfaces."iot" = {
+        allowedUDPPorts = [
+          5540 # Matter commissioning & discovery
+          1900 # SSDP / UPnP discovery
+        ];
+      };
     };
 
     networkmanager.enable = false;
   };
 
-  # FIXME(blocky): This is required to force podman to use local ip for DNS
-  networking.dhcpcd.extraConfig = "nohook resolv.conf";
+  systemd.network = {
+    enable = true;
+
+    netdevs."30-iot" = {
+      netdevConfig = {
+        Kind = "vlan";
+        Name = "iot";
+      };
+      vlanConfig.Id = 30;
+    };
+
+    # Physical NIC (Rockchip end0 on ODROID-M1S)
+    networks."10-lan" = {
+      matchConfig.Name = "end0";
+      vlan = ["iot"];
+      address =
+        [
+          "${systemInfo.hostIP}/24"
+        ]
+        ++ lib.optional ((systemInfo.hostIPv6 or null) != null && systemInfo.hostIPv6 != "")
+        "${systemInfo.hostIPv6}/64";
+      gateway = [
+        systemInfo.gateway
+      ];
+      networkConfig = {
+        IPv6AcceptRA = true;
+        IPv6PrivacyExtensions = "no";
+      };
+      ipv6AcceptRAConfig = {
+        UseDNS = false;
+      };
+    };
+
+    # Tagged IoT VLAN
+    networks."30-iot" = {
+      matchConfig.Name = "iot";
+      networkConfig = {
+        DHCP = "ipv4";
+        IPv6AcceptRA = true;
+        LinkLocalAddressing = "ipv6";
+      };
+      dhcpV4Config = {
+        UseGateway = false; # Prevent asymmetric default routing
+        UseRoutes = false;
+        UseDNS = false; # Do not use IoT DNS server
+      };
+      ipv6AcceptRAConfig = {
+        UseGateway = false; # Prevent IoT from becoming the default IPv6 gateway
+        UseDNS = false;
+      };
+      linkConfig.RequiredForOnline = "no";
+    };
+  };
 
   # List services that you want to enable:
 

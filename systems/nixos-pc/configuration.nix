@@ -2,6 +2,7 @@
   pkgs,
   lib,
   systemInfo,
+  systemsConfig,
   ...
 }: {
   imports = [
@@ -25,23 +26,15 @@
   # Networking configuration
   networking = {
     inherit (systemInfo) hostName; # Use hostName from flake specialArgs
-    # Optional: Use with static IP configuration
-    # defaultGateway = "192.0.2.10";
-    # nameservers = [ defaultGateway ];
+    useNetworkd = true;
+    useDHCP = false;
+
+    nameservers = [
+      systemsConfig.m1s.hostIP
+      # "9.9.9.9" # Fallback DNS to avoid deadlocks when m1s/blocky is down/restarting
+    ];
 
     resolvconf.extraOptions = ["timeout:2"];
-
-    interfaces.eno1 = {
-      useDHCP = true;
-
-      # Optional: Static IP configuration
-      # ipv4.addresses = [
-      #   {
-      #     address = systemInfo.hostIP;
-      #     prefixLength = 24;
-      #   }
-      # ];
-    };
 
     # CONFIG: NixOS System Firewall Configuration
     firewall = {
@@ -52,6 +45,32 @@
         443
       ];
       allowedUDPPorts = [53];
+    };
+
+    networkmanager.enable = false;
+  };
+
+  systemd.network = {
+    enable = true;
+
+    networks."10-lan" = {
+      matchConfig.Name = "eno1";
+      address =
+        [
+          "${systemInfo.hostIP}/24"
+        ]
+        ++ lib.optional ((systemInfo.hostIPv6 or null) != null && systemInfo.hostIPv6 != "")
+        "${systemInfo.hostIPv6}/64";
+      gateway = [
+        systemInfo.gateway
+      ];
+      networkConfig = {
+        IPv6AcceptRA = true;
+        IPv6PrivacyExtensions = "no";
+      };
+      ipv6AcceptRAConfig = {
+        UseDNS = false;
+      };
     };
   };
 

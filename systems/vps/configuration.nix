@@ -53,23 +53,15 @@
   # Networking configuration
   networking = {
     inherit (systemInfo) hostName; # Use hostName from flake specialArgs
-    # Optional: Use with static IP configuration
-    # defaultGateway = systemInfo.hostIP;
-    nameservers = ["8.8.8.8" "8.8.4.4"];
+    useNetworkd = true;
+    useDHCP = false;
+
+    nameservers = [
+      "9.9.9.9"
+      "149.112.112.112"
+    ];
 
     resolvconf.extraOptions = ["timeout:2"];
-
-    interfaces.ens18 = {
-      useDHCP = true;
-
-      # Optional: Static IP configuration
-      # ipv4.addresses = [
-      #   {
-      #     address = "192.0.2.10";
-      #     prefixLength = 24;
-      #   }
-      # ];
-    };
 
     # CONFIG: NixOS System Firewall Configuration
     firewall = {
@@ -88,14 +80,36 @@
       extraCommands = ''
         # Drop any forwarded packets coming from the public interface (ens18) destined for private networks
         iptables -I FORWARD -i ens18 -d 10.0.0.0/8 -j DROP
-        iptables -I FORWARD -i ens18 -d 172.16.0.0/12 -j DROP
         iptables -I FORWARD -i ens18 -d 192.168.0.0/16 -j DROP
+        iptables -I FORWARD -i ens18 -d 172.16.0.0/12 -j DROP
       '';
     };
 
-    # useNetworkd = false;
-
     networkmanager.enable = false;
+  };
+
+  systemd.network = {
+    enable = true;
+
+    networks."10-lan" = {
+      matchConfig.Name = "ens18";
+      address =
+        [
+          "${systemInfo.hostIP}/24"
+        ]
+        ++ lib.optional ((systemInfo.hostIPv6 or null) != null && systemInfo.hostIPv6 != "")
+        "${systemInfo.hostIPv6}/64";
+      gateway = [
+        systemInfo.gateway
+      ];
+      networkConfig = {
+        IPv6AcceptRA = true;
+        IPv6PrivacyExtensions = "no";
+      };
+      ipv6AcceptRAConfig = {
+        UseDNS = false;
+      };
+    };
   };
 
   # List packages installed in system profile. To search, run:

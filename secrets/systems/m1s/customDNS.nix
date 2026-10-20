@@ -1,3 +1,7 @@
 {
-  "amp.example.com" = "192.0.2.10";
+  systemInfo,
+  systemsConfig,
+  ...
+}: {
+  "amp.${systemInfo.domain}" = systemsConfig.m1s.hostIP;
 }
