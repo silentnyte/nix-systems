@@ -67,7 +67,6 @@ in {
       enable = true;
       acquis.enable = true;
       traefikBouncer = {
-        clientTrustedIPs = ["127.0.0.1/32" "192.0.2.1/16" "100.64.0.0/10" "172.16.0.0/12" "192.168.0.0/16"]; # Exclude 192.168.0.0/16 for testing
         key = config.sops.secrets."crowdsec/bouncer_key_traefik".path;
       };
       agentUsername = config.sops.secrets."crowdsec/agent_username".path;
@@ -197,20 +196,8 @@ in {
 
     traefik = {
       enable = true;
-      inherit (systemInfo) domain;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
       # extraDynamicConfig = outputs.nixosConfigurations.nixos-vps.config."home-manager".users.vops.hmStacks.traefik.dynamicConfigExport;
-      network.name = "traefik-proxy";
-      network.subnet = "10.42.3";
-      internalAllowedRanges = [
-        # "127.0.0.1/32"
-        # "::1/128"
-        # "192.0.2.1/16"   # Wireguard
-        "100.64.0.0/10" # Tailscale
-        "172.16.0.0/12"
-        "192.168.0.0/16"
-        "fd7a:115c:a1e0::/48" # Tailscale
-      ];
     };
 
     test = {

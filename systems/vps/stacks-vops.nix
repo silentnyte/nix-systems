@@ -36,12 +36,11 @@
       enable = true;
       acquis.enable = true;
       traefikBouncer = {
-        clientTrustedIPs = ["127.0.0.1/32" "192.0.2.1/16" "100.64.0.0/10" "172.16.0.0/12" "192.168.0.0/16"]; # Exclude 192.168.0.0/16 for testing
         key = config.sops.secrets."crowdsec/bouncer_key_traefik".path;
       };
       agentUsername = config.sops.secrets."crowdsec/agent_username".path;
       agentPassword = config.sops.secrets."crowdsec/agent_password".path;
-      # lapiHost = "192.0.2.1:8080";
+      # lapiHost = "${systemsConfig.m1s.containerSubnet}.12:8080";
       # lapiScheme = "http";
       # remoteAgent = {
       #   enable = true;
@@ -70,19 +69,7 @@
     traefik = {
       enable = true;
       remoteExport.enable = true;
-      inherit (systemInfo) domain;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
-      network.name = "traefik-proxy";
-      network.subnet = "10.42.1";
-      internalAllowedRanges = [
-        "127.0.0.1/32"
-        "::1/128"
-        # "192.0.2.1/16"   # Wireguard
-        "100.64.0.0/10" # Tailscale
-        "172.16.0.0/12"
-        "192.168.0.0/16"
-        "fd7a:115c:a1e0::/48" # Tailscale
-      ];
     };
   };
 }
