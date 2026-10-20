@@ -1,5 +1,6 @@
 {
   systemInfo,
+  systemsConfig,
   config,
   lib,
   inputs,
@@ -94,7 +95,7 @@ in {
           "${systemInfo.domain}" = systemInfo.hostIP;
         }
         // remoteDnsConfig.mapping
-        // (import "${inputs.nix-private}/systems/m1s/customDNS.nix");
+        // (import "${inputs.nix-private}/systems/m1s/customDNS.nix" {inherit systemInfo systemsConfig;});
     };
 
     crowdsec = {
@@ -102,7 +103,6 @@ in {
       acquis.enable = true;
       traefikBouncer = {
         enable = true;
-        clientTrustedIPs = ["127.0.0.1/32" "192.0.2.1/16" "100.64.0.0/10" "172.16.0.0/12" "192.168.0.0/16"]; # Exclude 192.168.0.0/16 for testing
         key = config.sops.secrets."crowdsec/bouncer_key_traefik".path;
       };
       agentUsername = config.sops.secrets."crowdsec/agent_username".path;
@@ -202,21 +202,33 @@ in {
 
     traefik = {
       enable = true;
-      inherit (systemInfo) domain;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
-      extraDynamicConfig = import "${inputs.nix-private}/systems/m1s/extraDynamicConfig.nix" {inherit lib;};
+      extraDynamicConfig = lib.recursiveUpdate (import "${inputs.nix-private}/systems/m1s/extraDynamicConfig.nix" {inherit lib systemInfo;}) {
+        http = {
+          routers = {
+            homeassistant = {
+              rule = "Host(`hass.${systemInfo.domain}`)";
+              service = "homeassistant";
+              entryPoints = [
+                "websecure"
+                "websecure-internal"
+              ];
+              tls = {};
+              middlewares = ["private-chain@file"];
+            };
+          };
+          services = {
+            homeassistant = {
+              loadBalancer = {
+                servers = [
+                  {url = "http://host.containers.internal:8123";}
+                ];
+              };
+            };
+          };
+        };
+      };
       # extraDynamicConfig = outputs.nixosConfigurations.nixos-vps.config."home-manager".users.vops.hmStacks.traefik.dynamicConfigExport;
-      network.name = "traefik-proxy";
-      network.subnet = "10.42.2";
-      internalAllowedRanges = [
-        # "127.0.0.1/32"
-        # "::1/128"
-        # "192.0.2.1/16"   # Wireguard
-        "100.64.0.0/10" # Tailscale
-        "172.16.0.0/12"
-        "192.168.0.0/16"
-        "fd7a:115c:a1e0::/48" # Tailscale
-      ];
     };
 
     vaultwarden = {
@@ -230,5 +242,18 @@ in {
     };
   };
 
-  virtualisation.quadlet.containers.homeassistant.meta.subdomain = "hass";
+  virtualisation.quadlet.containers.homeassistant = {
+    traefik-ext.enable = false;
+    containerConfig = {
+      networks = lib.mkForce ["host"];
+      publishPorts = lib.mkForce [];
+      addHosts = lib.mkForce [
+        "auth.${systemInfo.domain}:127.0.0.1"
+      ];
+    };
+    meta = {
+      subdomain = "hass";
+      internalHost = "host.containers.internal";
+    };
+  };
 }
