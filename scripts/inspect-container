@@ -635,8 +635,8 @@ show_help() {
   echo "  -h, --help             Show this help message"
   echo ""
   echo "Examples:"
-  echo "  $0 -o inspection.md 192.0.2.10 192.0.2.10"
-  echo "  $0 --format md 192.0.2.10"
+  echo "  $0 -o inspection.md 10.0.0.11 10.0.0.12"
+  echo "  $0 --format md 10.0.0.11"
 }
 
 main() {

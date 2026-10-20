@@ -14,9 +14,9 @@
 #
 # Usage:
 #   inspect-container-image <image1> [image2...]
-#   inspect-container-image -H 192.0.2.10 ghcr.io/immich-app/immich-server:v1.106.0
-#   inspect-container-image -o report.md -H 192.0.2.10 $(cat images.txt)
-#   cat images.txt | inspect-container-image -H 192.0.2.10
+#   inspect-container-image -H 10.0.0.11 ghcr.io/immich-app/immich-server:v1.106.0
+#   inspect-container-image -o report.md -H 10.0.0.11 $(cat images.txt)
+#   cat images.txt | inspect-container-image -H 10.0.0.11
 #
 
 set -euo pipefail
@@ -58,8 +58,8 @@ Options:
 
 Examples:
   inspect-container-image ghcr.io/gethomepage/homepage:v0.10.9
-  inspect-container-image -H 192.0.2.10 -o report.md ghcr.io/immich-app/immich-server:v1.106.0
-  cat stack-images.txt | inspect-container-image -H 192.0.2.10
+  inspect-container-image -H 10.0.0.11 -o report.md ghcr.io/immich-app/immich-server:v1.106.0
+  cat stack-images.txt | inspect-container-image -H 10.0.0.11
 EOF
 }
 
