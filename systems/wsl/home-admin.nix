@@ -40,6 +40,9 @@
     git
     nixos-anywhere
 
+    # Troubleshooting
+    dnsutils
+
     # Secrets management
     sops
     ssh-to-age
