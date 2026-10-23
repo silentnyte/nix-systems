@@ -2,6 +2,7 @@
   pkgs,
   lib,
   systemInfo,
+  systemsConfig,
   ...
 }: {
   imports = [
@@ -80,7 +81,6 @@
         trusted = false;
         allowedTCPPorts = [443];
         allowedUDPPorts = [];
-        extraUpFlags = ["--accept-dns=false"];
       };
     }
   ];
@@ -95,6 +95,8 @@
     fallbackDns = [
       "9.9.9.9"
       "149.112.112.112"
+      "2620:fe::fe"
+      "2620:fe::9"
     ];
   };
 
@@ -106,6 +108,7 @@
 
     nameservers = [
       systemInfo.hostIP
+      systemInfo.hostIPv6
     ];
 
     # hosts = {
@@ -113,6 +116,10 @@
     #     "auth.${systemInfo.domain}"
     #   ];
     # };
+
+    # Resolve the Headscale control server without DNS so tailscaled can join the mesh
+    # even when DNS (blocky on m1s) is unavailable.
+    hosts."${systemsConfig.vps.hostIP}" = ["hs.${systemInfo.domain}"];
 
     resolvconf.extraOptions = ["timeout:2"];
 
@@ -171,6 +178,7 @@
       };
       ipv6AcceptRAConfig = {
         UseDNS = false;
+        UseGateway = false;
       };
     };
 

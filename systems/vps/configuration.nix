@@ -59,6 +59,8 @@
     nameservers = [
       "9.9.9.9"
       "149.112.112.112"
+      "2620:fe::fe"
+      "2620:fe::9"
     ];
 
     resolvconf.extraOptions = ["timeout:2"];
@@ -108,6 +110,7 @@
       };
       ipv6AcceptRAConfig = {
         UseDNS = false;
+        UseGateway = false;
       };
     };
   };
@@ -158,11 +161,12 @@
     };
   };
 
-  # Route hs domain directly to local Traefik (127.0.0.1) on VPS.
-  # This avoids public DNS/Cloudflare CDN proxying Headscale (which breaks Tailscale tunnels).
+  # Route hs and auth domains directly to local Traefik (127.0.0.1) on VPS.
+  # This avoids public DNS/Cloudflare CDN proxying Headscale/Authelia.
   networking.hosts = {
     "127.0.0.1" = [
       "hs.${systemInfo.domain}"
+      "auth.${systemInfo.domain}"
     ];
   };
 }

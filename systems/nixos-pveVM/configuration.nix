@@ -63,12 +63,21 @@
     useNetworkd = true;
     useDHCP = false;
 
+    # gaiConfig = ''
+    #   precedence ::ffff:0:0/96 100
+    # '';
+
     nameservers = [
       systemsConfig.m1s.hostIP
+      systemsConfig.m1s.hostIPv6
       # "9.9.9.9" # Fallback DNS to avoid deadlocks when m1s/blocky is down/restarting
     ];
 
     resolvconf.extraOptions = ["timeout:2"];
+
+    # Resolve the Headscale control server without DNS so tailscaled can join the mesh
+    # even when DNS (blocky on m1s) is unavailable.
+    hosts."${systemsConfig.vps.hostIP}" = ["hs.${systemInfo.domain}"];
 
     # CONFIG: NixOS System Firewall Configuration
     firewall = {
@@ -104,6 +113,7 @@
       };
       ipv6AcceptRAConfig = {
         UseDNS = false;
+        UseGateway = false;
       };
     };
   };
