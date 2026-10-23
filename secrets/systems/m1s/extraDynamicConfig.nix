@@ -1,7 +1,4 @@
-{
-  systemInfo,
-  ...
-}: {
+{systemInfo, ...}: {
   http = {
     routers = {
       amp = {
