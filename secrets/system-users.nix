@@ -36,7 +36,7 @@
       lastName = "User";
       nixosDefaults = {
         isNormalUser = true;
-        extraGroups = ["systemd-journal"];
+        extraGroups = ["systemd-journal" "bluetooth"];
         linger = true;
       };
       ldap = {
