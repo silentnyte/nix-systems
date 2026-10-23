@@ -421,7 +421,7 @@ lib: pkgs: {
             for f in ${db.path}; do
               if [ -f "$f" ]; then
                 echo "Dumping SQLite database: $f..."
-                ${pkgs.sqlite}/bin/sqlite3 "$f" ".backup '${dumpDir}/sqlite_${db.name}_$(basename "$f")'"
+                ${pkgs.sqlite}/bin/sqlite3 -cmd ".timeout 10000" "$f" ".backup '${dumpDir}/sqlite_${db.name}_$(basename "$f")'"
               fi
             done
           '')
