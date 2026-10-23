@@ -13,6 +13,11 @@
     "prometheus.${systemInfo.domain}:169.254.1.2"
   ];
 
+  # Direct auth endpoint to host gateway (169.254.1.2) so Headscale OIDC routes locally through Traefik
+  virtualisation.quadlet.containers.headscale.containerConfig.addHosts = [
+    "auth.${systemInfo.domain}:169.254.1.2"
+  ];
+
   # CONFIG: Home-Manager Quadlet-Nix Stacks Configuration
   hmStacks = {
     common = {
