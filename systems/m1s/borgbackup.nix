@@ -61,7 +61,10 @@ in {
       base
       // {
         repo = "borg@${systemsConfig.nixos-pveVM.hostIP}:.";
-        environment.BORG_RSH = "ssh -i ${config.sops.secrets."borg-m1s/id_ed25519".path} -o StrictHostKeyChecking=accept-new";
+        environment = {
+          BORG_RSH = "ssh -i ${config.sops.secrets."borg-m1s/id_ed25519".path} -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4";
+          # BORG_RELOCATED_REPO_ACCESS_IS_OK = "yes";
+        };
         startAt = "02:00";
         postHook = ''
           ${notify} remote $exitStatus

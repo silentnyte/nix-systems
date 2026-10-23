@@ -17,7 +17,7 @@
     defaultService = "BorgBackup";
     defaultTag = "backup";
     extraResolveScript = ''
-      M1S_IP=$(getent hosts "${lib.toLower systemsConfig.m1s.hostName}.ts.${systemInfo.domain}" | ${pkgs.gawk}/bin/awk '{print $1}' || echo "100.64.0.1")
+      M1S_IP=$(${pkgs.glibc.getent}/bin/getent hosts "${lib.toLower systemsConfig.m1s.hostName}.ts.${systemInfo.domain}" | ${pkgs.gawk}/bin/awk '{print $1}' || true)
       M1S_IP="''${M1S_IP:-100.64.0.1}"
       RESOLVE_ARG=(--resolve "ntfy.${systemInfo.domain}:443:$M1S_IP")
     '';
@@ -71,7 +71,10 @@ in {
       base
       // {
         repo = "borg@${lib.toLower systemsConfig.nixos-pveVM.hostName}.ts.${systemInfo.domain}:.";
-        environment.BORG_RSH = "ssh -i ${config.sops.secrets."borg-vps/id_ed25519".path} -o StrictHostKeyChecking=accept-new";
+        environment = {
+          BORG_RSH = "ssh -i ${config.sops.secrets."borg-vps/id_ed25519".path} -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4";
+          # BORG_RELOCATED_REPO_ACCESS_IS_OK = "yes";
+        };
         startAt = "02:00";
         postHook = ''
           ${notify} remote $exitStatus
