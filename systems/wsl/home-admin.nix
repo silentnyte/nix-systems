@@ -28,39 +28,48 @@
 
   programs.ssh = {
     enable = true;
-    matchBlocks = {
+    enableDefaultConfig = false;
+    settings = {
       # Admin access (for sudo, system maintenance)
-      "m1s" = {
+      m1s = {
+        host = "m1s";
         hostname = "m1s.local";
         user = "admin";
       };
-      "nixos-pveVM" = {
+      nixos-pveVM = {
+        host = "nixos-pveVM";
         hostname = "nixos-pveVM.local";
         user = "admin";
       };
-      "pve" = {
+      pve = {
+        host = "pve";
         hostname = "nixos-pveVM.local";
         user = "admin";
       };
-      "vps" = {
+      vps = {
+        host = "vps";
         hostname = "vps.local";
         user = "admin";
       };
 
       # Vops access (for rootless podman and user services)
-      "m1s-vops" = {
+      m1s-vops = {
+        host = "m1s-vops";
         hostname = "m1s.local";
         user = "vops";
       };
-      "nixos-pveVM-vops" = {
+      nixos-pveVM-vops = {
+        host = "nixos-pveVM-vops";
         hostname = "nixos-pveVM.local";
         user = "vops";
       };
-      "pve-vops" = {
+      pve-vops = {
+        host = "pve-vops";
         hostname = "nixos-pveVM.local";
         user = "vops";
       };
-      "vps-vops" = {
+      vps-vops = {
+        host = "vps-vops";
         hostname = "vps.local";
         user = "vops";
       };
