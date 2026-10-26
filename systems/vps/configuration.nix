@@ -1,4 +1,5 @@
 {
+  config,
   pkgs,
   lib,
   systemInfo,
@@ -31,6 +32,7 @@
       # Grafana to handle plugins, and by Jellyfin for its abc user initialization),
       # it relies on nsPodman and the setuid helper binary newuidmap (and newgidmap) on the host system
       # "nsBtrbkSnapshots"
+      "nsCrowdsecFirewallBouncer"
       "nsNodeExporter"
       "nsOomd"
       "nsPersistence"
@@ -40,6 +42,9 @@
     ])
 
     {
+      nsCrowdsecFirewallBouncer = {
+        apiKey = config.sops.secrets."crowdsec/bouncer_key_firewall".path;
+      };
       nsPodman.enableBtrfs = true;
       nsTailscale = {
         loginServer = "https://hs.${systemInfo.domain}";

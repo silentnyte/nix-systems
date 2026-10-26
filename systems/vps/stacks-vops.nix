@@ -40,8 +40,21 @@
     crowdsec = {
       enable = true;
       acquis.enable = true;
+      firewallBouncer = {
+        enable = true;
+        key = config.sops.secrets."crowdsec/bouncer_key_firewall".path;
+      };
       traefikBouncer = {
         key = config.sops.secrets."crowdsec/bouncer_key_traefik".path;
+        clientTrustedIPs = [
+          "127.0.0.1/32"
+          "::1/128"
+          "172.16.0.0/12"
+          "100.64.0.0/10"
+          "fd7a:115c:a1e0::/48"
+          "${systemInfo.ipv4Prefix}.0.0/16"
+          "${systemInfo.ulaPrefix}::/48"
+        ];
       };
       agentUsername = config.sops.secrets."crowdsec/agent_username".path;
       agentPassword = config.sops.secrets."crowdsec/agent_password".path;
