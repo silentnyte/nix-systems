@@ -56,6 +56,7 @@
 
     headscale = {
       enable = true;
+      acl.enable = true;
       oidc = {
         enable = true;
         clientSecret = config.sops.secrets."headscale/oidc_client_secret".path;
