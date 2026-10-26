@@ -112,8 +112,8 @@
         IPv6PrivacyExtensions = "no";
       };
       ipv6AcceptRAConfig = {
-        UseDNS = false;
         UseGateway = false;
+        UseDNS = false;
       };
     };
   };
