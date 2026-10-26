@@ -23,6 +23,14 @@
 #   pull-logs all --since "15m"
 #   pull-logs m1s -u traefik -f        # Stream live logs
 #
+# Underlying commands executed:
+#   1. Resolves host address (prefers <host>.local via mDNS, falls back to system-info.nix)
+#   2. Full dump:
+#      ssh $SSH_USER@<host>.local "journalctl --system" > $DEST_DIR/<host>/_host.log
+#      ssh $SSH_USER@<host>.local "journalctl _SYSTEMD_USER_UNIT=<service>.service" > $DEST_DIR/<host>/<service>.log
+#   3. Single unit or live stream:
+#      ssh -t $SSH_USER@<host>.local journalctl --user -u <service> -f
+#
 
 set -euo pipefail
 
@@ -84,10 +92,16 @@ case "$TARGET" in
     ;;
 esac
 
-# Function to resolve IP from system-info.nix
+# Function to resolve host address using .local or system-info.nix
 resolve_ip() {
   local host="$1"
   local ip=""
+
+  # 1. Probe .local mDNS directly (fastest, no nix eval or file parsing)
+  if ping -c 1 -W 1 "${host}.local" >/dev/null 2>&1; then
+    echo "${host}.local"
+    return 0
+  fi
 
   if [ ! -f "$SYSTEM_INFO_FILE" ]; then
     echo "Error: system-info.nix not found at '$SYSTEM_INFO_FILE'." >&2
