@@ -51,6 +51,12 @@
     inherit (dbHooks) readWritePaths;
   };
 in {
+  warnings = lib.optional (
+    (config.home-manager.users.vops.hmModules.hmDbBackup.enable or false)
+    && (config.services.borgbackup.jobs != {})
+    && dbHooks.hasDumps
+  ) "Host '${config.networking.hostName}': Both hmDbBackup and services.borgbackup.jobs are enabled with active database dumps. Both will write dumps to '${systemInfo.persistBackupDir}/dumps' (using 'hm_' and 'borg_' prefixes). Consider keeping only one enabled to avoid duplicate dump overhead.";
+
   services.borgbackup.jobs = {
     local =
       base

@@ -397,6 +397,7 @@ lib: pkgs: {
       dumpDir,
       localHMConfig,
       user ? "vops",
+      filePrefix ? "borg",
     }: let
       dbs = getBackupDatabases localHMConfig;
       hasPostgres = dbs.postgresContainers != [];
@@ -406,13 +407,13 @@ lib: pkgs: {
       dumpScript = pkgs.writeShellScript "borg-db-dump" ''
         set -euo pipefail
         mkdir -p "${dumpDir}"
-        rm -rf "${dumpDir}"/*
+        rm -f "${dumpDir}/${filePrefix}_"*
         TARGET_UID=$(${pkgs.coreutils}/bin/id -u ${user} 2>/dev/null || echo 1000)
 
         ${concatMapStringsSep "\n" (pg: ''
             if ${pkgs.util-linux}/bin/runuser -u ${user} -- env XDG_RUNTIME_DIR=/run/user/$TARGET_UID ${pkgs.podman}/bin/podman ps --format '{{.Names}}' 2>/dev/null | ${pkgs.gnugrep}/bin/grep -qw "${pg.name}"; then
               echo "Dumping PostgreSQL container: ${pg.name}..."
-              ${pkgs.util-linux}/bin/runuser -u ${user} -- env XDG_RUNTIME_DIR=/run/user/$TARGET_UID ${pkgs.podman}/bin/podman exec "${pg.name}" pg_dumpall -U "${pg.user}" | ${pkgs.gzip}/bin/gzip -9 > "${dumpDir}/postgres_${pg.name}.sql.gz"
+              ${pkgs.util-linux}/bin/runuser -u ${user} -- env XDG_RUNTIME_DIR=/run/user/$TARGET_UID ${pkgs.podman}/bin/podman exec "${pg.name}" pg_dumpall -U "${pg.user}" | ${pkgs.gzip}/bin/gzip -9 > "${dumpDir}/${filePrefix}_postgres_${pg.name}.sql.gz"
             fi
           '')
           dbs.postgresContainers}
@@ -421,18 +422,18 @@ lib: pkgs: {
             for f in ${db.path}; do
               if [ -f "$f" ]; then
                 echo "Dumping SQLite database: $f..."
-                ${pkgs.sqlite}/bin/sqlite3 -cmd ".timeout 10000" "$f" ".backup '${dumpDir}/sqlite_${db.name}_$(basename "$f")'"
+                ${pkgs.sqlite}/bin/sqlite3 -cmd ".timeout 10000" "$f" ".backup '${dumpDir}/${filePrefix}_sqlite_${db.name}_$(basename "$f")'"
               fi
             done
           '')
           dbs.sqliteDatabases}
       '';
     in {
-      inherit hasDumps dumpDir;
+      inherit hasDumps dumpDir filePrefix;
       paths = optional hasDumps dumpDir;
       readWritePaths = optional hasDumps dumpDir;
       preHook = optionalString hasDumps "${dumpScript}";
-      postHook = optionalString hasDumps "rm -rf '${dumpDir}'/*";
+      postHook = optionalString hasDumps "rm -f '${dumpDir}/${filePrefix}_'*";
     };
 
     # Generates a generic ntfy notification script for batch jobs, systemd services, or hooks
