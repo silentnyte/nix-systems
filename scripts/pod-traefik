@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+#
+# Inspect Traefik labels on running containers on a remote host via SSH
+#
+# Usage:
+#   pod-traefik [host]
+#   (Defaults to m1s if host is omitted)
+#
+# Examples:
+#   pod-traefik
+#   pod-traefik m1s
+#   pod-traefik pve
+#   pod-traefik vps
+#
+# Underlying command executed:
+#   ssh vops@<host>.local "podman ps --format '{{.Names}}' | xargs -I{} ... | jq ..."
+#
+
+set -euo pipefail
+
+TARGET="${1:-m1s}"
+case "$TARGET" in
+  pve|pvevm)
+    HOST="nixos-pveVM"
+    ;;
+  *)
+    HOST="$TARGET"
+    ;;
+esac
+
+exec ssh "vops@${HOST}.local" 'podman ps --format "{{.Names}}" | xargs -I{} sh -c '\''echo "=== $1 ==="; podman inspect "$1" --format "{{json .Config.Labels}}" | jq "with_entries(select(.key | startswith(\"traefik\")))" 2>/dev/null'\'' _ {}'

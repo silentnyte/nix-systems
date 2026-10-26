@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+#
+# Check all nix repositories with deadnix, statix, and nix flake check
+#
+# Usage:
+#   nix-check-all
+#   (Alias: nca)
+#
+# Underlying commands executed:
+#   1. deadnix nix-system-config hm-modules nix-system-modules nix-quadlet-stacks
+#   2. For each repo directory (nix-system-config, hm-modules, nix-system-modules, nix-quadlet-stacks):
+#      - statix check --config ./statix.toml .
+#      - nix flake check --all-systems --show-trace -L
+#
+
+set -euo pipefail
+
+PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
+DIRS=(nix-system-config hm-modules nix-system-modules nix-quadlet-stacks)
+
+echo "=== Running deadnix across repositories ==="
+(cd "$PLATFORM_DIR" && deadnix "${DIRS[@]}")
+
+FAILED=0
+for d in "${DIRS[@]}"; do
+  echo ""
+  echo "=========================================="
+  echo " Checking: $d"
+  echo "=========================================="
+  (
+    cd "$PLATFORM_DIR/$d" || exit 1
+    echo "--- [statix] ---"
+    statix check --config ./statix.toml . || FAILED=1
+    echo "--- [flake check] ---"
+    nix flake check --all-systems --show-trace -L || FAILED=1
+  )
+done
+
+if [ "$FAILED" -ne 0 ]; then
+  echo ""
+  echo "Error: One or more repository checks failed." >&2
+  exit 1
+fi
+
+echo ""
+echo "All repository checks passed successfully."

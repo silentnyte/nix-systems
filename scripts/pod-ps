@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+#
+# List Podman containers on a remote host via SSH
+#
+# Usage:
+#   pod-ps [host]
+#   (Defaults to m1s if host is omitted)
+#
+# Examples:
+#   pod-ps
+#   pod-ps m1s
+#   pod-ps pve
+#   pod-ps vps
+#
+# Underlying command executed:
+#   ssh vops@<host>.local "podman ps -a --format 'table {{.ID}}\t{{.Names}}\t{{.Networks}}'"
+#
+
+set -euo pipefail
+
+TARGET="${1:-m1s}"
+case "$TARGET" in
+  pve|pvevm)
+    HOST="nixos-pveVM"
+    ;;
+  *)
+    HOST="$TARGET"
+    ;;
+esac
+
+exec ssh "vops@${HOST}.local" "podman ps -a --format 'table {{.ID}}\t{{.Names}}\t{{.Networks}}'"

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+#
+# Show container IP addresses on a remote host via SSH
+#
+# Usage:
+#   pod-ips [host]
+#   (Defaults to m1s if host is omitted)
+#
+# Examples:
+#   pod-ips
+#   pod-ips m1s
+#   pod-ips pve
+#   pod-ips vps
+#
+# Underlying command executed:
+#   ssh vops@<host>.local "podman ps -aq | xargs -r podman inspect | jq -r '.[] | ...'"
+#
+
+set -euo pipefail
+
+TARGET="${1:-m1s}"
+case "$TARGET" in
+  pve|pvevm)
+    HOST="nixos-pveVM"
+    ;;
+  *)
+    HOST="$TARGET"
+    ;;
+esac
+
+exec ssh "vops@${HOST}.local" 'podman ps -aq | xargs -r podman inspect | jq -r ".[] | \"\(.Name):\n\" + (.NetworkSettings.Networks | to_entries | map(\"- \" + .key + \": \" + .value.IPAddress) | join(\"\n\"))"'

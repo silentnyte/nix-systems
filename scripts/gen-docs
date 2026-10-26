@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+#
+# Generate or update README documentation for modules or stacks
+#
+# Usage:
+#   gen-docs <repo_type> [module_name ...]
+#   (Alias: gd)
+#
+# Supported repo types:
+#   stacks (quadlet-stacks), hm (hm-modules), ns (nix-system-modules)
+#
+# Examples:
+#   gen-docs stacks
+#   gen-docs hm
+#   gen-docs ns
+#   gen-docs stacks authelia
+#
+# Underlying command executed:
+#   python3 $PLATFORM_DIR/.agents/skills/nix-platform-documenter/scripts/generate_readmes.py "$@"
+#
+
+set -euo pipefail
+
+PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
+SCRIPT="$PLATFORM_DIR/.agents/skills/nix-platform-documenter/scripts/generate_readmes.py"
+
+if [ $# -lt 1 ]; then
+  echo "Usage: gen-docs <repo_type> [module_name ...]"
+  echo "Supported repo types: stacks (quadlet-stacks), hm (hm-modules), ns (nix-system-modules)"
+  echo "Examples:"
+  echo "  gen-docs stacks"
+  echo "  gen-docs stacks authelia"
+  echo "  gen-docs hm"
+  echo "  gen-docs ns"
+  exit 1
+fi
+
+exec python3 "$SCRIPT" "$@"
