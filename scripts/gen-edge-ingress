@@ -99,7 +99,15 @@ echo "→ Discovering services across hosts: ${TARGET_HOSTS[*]}..."
 EXISTING_CONFIG_JSON="{}"
 if [ -f "$OUTPUT_FILE" ]; then
   echo "→ Reading existing configuration from $OUTPUT_FILE to preserve modes..."
-  EXISTING_CONFIG_JSON=$(nix eval --json --impure --expr "(import ${OUTPUT_FILE} { lib = (import <nixpkgs> {}).lib; }).hmStacks.traefik.edgeIngress or {}" 2>/dev/null || echo "{}")
+  EXISTING_CONFIG_JSON=$(nix eval --json --impure --expr '
+    let
+      f = import '"$OUTPUT_FILE"';
+      dummySystemsConfig = builtins.genAttrs [ "m1s" "nixos-pveVM" "vps" ] (_: { tsIP = ""; hostIP = ""; });
+      res = if builtins.isFunction f
+        then f { systemsConfig = dummySystemsConfig; lib = (import <nixpkgs> {}).lib; }
+        else f;
+    in { services = res.hmStacks.traefik.edgeIngress.services or {}; }
+  ' 2>/dev/null || echo "{}")
 fi
 
 # Collect discovered services per host
@@ -166,7 +174,7 @@ NIX_BUFFER=$(cat <<EOF
 # Edit the 'mode' attribute ("public", "private", or "blocked") for each service.
 # Re-running scripts/gen-edge-ingress will preserve your customized modes.
 
-{systemsConfig, ...}: {
+{systemsConfig ? {}, ...}: {
   hmStacks.traefik.edgeIngress = {
     enable = true;
 
