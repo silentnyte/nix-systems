@@ -100,6 +100,8 @@
     ];
   };
 
+  services.avahi.denyInterfaces = ["iot"];
+
   # Networking configuration
   networking = {
     inherit (systemInfo) hostName; # Use hostName from flake specialArgs
@@ -177,8 +179,8 @@
         IPv6PrivacyExtensions = "no";
       };
       ipv6AcceptRAConfig = {
-        UseDNS = false;
         UseGateway = false;
+        UseDNS = false;
       };
     };
 
