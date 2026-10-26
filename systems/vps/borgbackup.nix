@@ -18,7 +18,7 @@
     defaultTag = "backup";
     extraResolveScript = ''
       M1S_IP=$(${pkgs.glibc.getent}/bin/getent hosts "${lib.toLower systemsConfig.m1s.hostName}.ts.${systemInfo.domain}" | ${pkgs.gawk}/bin/awk '{print $1}' || true)
-      M1S_IP="''${M1S_IP:-100.64.0.1}"
+      M1S_IP="''${M1S_IP:-${systemsConfig.m1s.tsIP}}"
       RESOLVE_ARG=(--resolve "ntfy.${systemInfo.domain}:443:$M1S_IP")
     '';
   };
