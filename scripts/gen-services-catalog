@@ -1,0 +1,316 @@
+#!/usr/bin/env bash
+#
+# Generate services-catalog.nix by inspecting cluster nodes (m1s, nixos-pveVM, vps)
+# using nix eval.
+#
+# Discovers:
+#   - Blocky DNS mappings for remote nodes
+#   - Authelia OIDC clients and authorization/claims policies
+#   - LLDAP bootstrap groups
+#   - Cross-host Grafana and OpenObserve dashboard imports
+#
+# Run this script after a flake update or after adding/modifying services on any host.
+#
+# Usage:
+#   gen-services-catalog [--dry-run] [-o <output-file>]
+#
+# Examples:
+#   gen-services-catalog
+#   gen-services-catalog --dry-run
+#
+
+set -euo pipefail
+
+show_help() {
+  cat <<EOF
+Usage: gen-services-catalog [--dry-run] [-o <output-file>]
+
+Discovers cross-host service definitions from cluster nodes and generates a static
+service catalog (services-catalog.nix) to decouple cross-host Nix evaluation.
+
+Options:
+  -n, --dry-run      Print generated Nix configuration to stdout without writing to disk
+  -o, --output FILE  Destination output file (default: \$NH_FLAKE/services-catalog.nix)
+  -h, --help         Show this help message and exit
+
+Environment overrides:
+  PLATFORM_DIR       Base directory of nix-platform (default: /persist/storage/nix-platform)
+  NH_FLAKE           Flake directory (default: \$PLATFORM_DIR/nix-system-config)
+  NH_PRIVATE         Private flake directory (default: \$PLATFORM_DIR/nix-private)
+EOF
+}
+
+DRY_RUN=false
+OUTPUT_FILE=""
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run|-n)
+      DRY_RUN=true
+      shift
+      ;;
+    -o|--output)
+      OUTPUT_FILE="$2"
+      shift 2
+      ;;
+    --help|-h)
+      show_help
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      show_help >&2
+      exit 1
+      ;;
+  esac
+done
+
+PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
+NH_FLAKE="${NH_FLAKE:-${PLATFORM_DIR}/nix-system-config}"
+NH_PRIVATE="${NH_PRIVATE:-${PLATFORM_DIR}/nix-private}"
+OUTPUT_FILE="${OUTPUT_FILE:-${NH_FLAKE}/services-catalog.nix}"
+
+echo "→ Querying cluster metadata and services via nix eval..."
+
+# 1. Discover primary domain dynamically to ensure we sanitize it
+DOMAIN=$(nix eval --raw --impure --expr '
+  let
+    flake = builtins.getFlake "'"${NH_FLAKE}"'";
+    usersInfo = import "'"${NH_PRIVATE}"'/system-users.nix" { inherit (flake.inputs.nixpkgs) lib; };
+    systemsConfig = import "'"${NH_PRIVATE}"'/system-info.nix" { inherit (flake.inputs.nixpkgs) lib; inherit usersInfo; };
+  in systemsConfig.m1s.domain
+' 2>/dev/null || echo "example.com")
+
+# 2. Extract structured service records from cluster configurations
+DATA_JSON=$(nix eval --json --impure --expr '
+  let
+    flake = builtins.getFlake "'"${NH_FLAKE}"'";
+    lib = flake.inputs.nixpkgs.lib;
+    pveHM = flake.nixosConfigurations.nixos-pveVM.config.home-manager.users.vops;
+    vpsHM = flake.nixosConfigurations.vps.config.home-manager.users.vops;
+    m1sHM = flake.nixosConfigurations.m1s.config.home-manager.users.vops;
+
+    extractDns = hm: defaultSubdomain:
+      let
+        containers = lib.filterAttrs (_: c: c.traefik-ext.enable or false) hm.virtualisation.quadlet.containers;
+        subdomains = lib.mapAttrsToList (_: c: c.traefik-ext.subdomain or c.meta.subdomain or null) containers;
+        traefikSub = if hm.hmStacks.traefik.enable or false then [ "traefik.${defaultSubdomain}" ] else [];
+      in
+        lib.sort (a: b: a < b) (lib.unique (lib.filter (s: s != null) (subdomains ++ traefikSub)));
+
+    extractDashboards = stackAttr: hm:
+      lib.filterAttrs (_: v: v != []) (
+        lib.mapAttrs (_: c: c.${stackAttr} or []) hm.hmStacks
+      );
+
+    cleanDashboardPath = p:
+      let
+        str = builtins.toString p;
+        match = builtins.match ".*/(quadlet-stacks/.*)" str;
+      in
+        if match != null then builtins.head match else str;
+
+    cleanDashboardList = list: map cleanDashboardPath list;
+
+    pveClients = pveHM.hmStacks.authelia.oidc.clients or {};
+    vpsClients = vpsHM.hmStacks.authelia.oidc.clients or {};
+    mergedClients = pveClients // vpsClients;
+
+    pveSettings = pveHM.hmStacks.authelia.settings or {};
+    vpsSettings = vpsHM.hmStacks.authelia.settings or {};
+    mergedSettings = lib.recursiveUpdate pveSettings vpsSettings;
+
+    lldapGroups = lib.sort (a: b: a < b) (lib.unique (lib.concatLists (
+      lib.mapAttrsToList (_: c:
+        if (c.enable or false) && (c.oidc.enable or false)
+        then builtins.attrValues (c.oidc.groups or {})
+        else []
+      ) pveHM.hmStacks
+      ++ lib.mapAttrsToList (_: c:
+        if (c.enable or false) && (c.oidc.enable or false)
+        then builtins.attrValues (c.oidc.groups or {})
+        else []
+      ) vpsHM.hmStacks
+    )));
+  in {
+    pveDns = extractDns pveHM "pvevm";
+    vpsDns = extractDns vpsHM "vps";
+    clients = mergedClients;
+    settings = mergedSettings;
+    lldapGroups = lldapGroups;
+    grafanaDashboards = lib.mapAttrs (_: cleanDashboardList) (extractDashboards "grafanaDashboards" m1sHM);
+    openobserveDashboards = lib.mapAttrs (_: cleanDashboardList) (extractDashboards "openobserveDashboards" m1sHM);
+  }
+')
+
+echo "→ Formatting declarative service catalog..."
+
+TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+GRAFANA_BLOCK=$(echo "$DATA_JSON" | jq -r '
+  .grafanaDashboards | to_entries | map(
+    "      \(.key) = [\n" +
+    ([.value[] | "        \"${inputs.nix-quadlet-stacks}/\(.)\""] | join("\n")) +
+    "\n      ];"
+  ) | join("\n")
+')
+
+O2_BLOCK=$(echo "$DATA_JSON" | jq -r '
+  .openobserveDashboards | to_entries | map(
+    "      \(.key) = [\n" +
+    ([.value[] | "        \"${inputs.nix-quadlet-stacks}/\(.)\""] | join("\n")) +
+    "\n      ];"
+  ) | join("\n")
+')
+
+PVE_DNS_BLOCK=$(echo "$DATA_JSON" | jq -r '
+  .pveDns[] |
+  "    \"\(.).${domain}\" = pveIP;"
+')
+
+VPS_DNS_BLOCK=$(echo "$DATA_JSON" | jq -r '
+  .vpsDns[] |
+  "    \"\(.).${domain}\" = vpsIP;"
+')
+
+CLIENTS_BLOCK=$(echo "$DATA_JSON" | jq -r --arg dom "$DOMAIN" '
+  .clients | to_entries[] |
+  "      \(.key) = {\n" +
+  "        client_id = \"\(.value.client_id)\";\n" +
+  "        client_name = \"\(.value.client_name)\";\n" +
+  "        client_secret = \"\(.value.client_secret)\";\n" +
+  (if .value.public != null then "        public = \(.value.public);\n" else "" end) +
+  (if .value.authorization_policy != null then "        authorization_policy = \"\(.value.authorization_policy)\";\n" else "" end) +
+  (if .value.claims_policy != null then "        claims_policy = \"\(.value.claims_policy)\";\n" else "" end) +
+  (if .value.require_pkce != null then "        require_pkce = \(.value.require_pkce);\n" else "" end) +
+  (if .value.pkce_challenge_method != null and .value.pkce_challenge_method != "" then "        pkce_challenge_method = \"\(.value.pkce_challenge_method)\";\n" else "" end) +
+  (if .value.pre_configured_consent_duration != null then "        pre_configured_consent_duration = \"\(.value.pre_configured_consent_duration)\";\n" else "" end) +
+  "        redirect_uris = [\n" +
+  ([.value.redirect_uris[] | "          \"" + (gsub($dom; "${domain}")) + "\""] | join("\n")) + "\n        ];\n" +
+  (if .value.scopes != null then "        scopes = [ " + ([.value.scopes[] | "\"\(.)\""] | join(" ")) + " ];\n" else "" end) +
+  (if .value.response_types != null then "        response_types = [ " + ([.value.response_types[] | "\"\(.)\""] | join(" ")) + " ];\n" else "" end) +
+  (if .value.grant_types != null then "        grant_types = [ " + ([.value.grant_types[] | "\"\(.)\""] | join(" ")) + " ];\n" else "" end) +
+  (if .value.token_endpoint_auth_method != null then "        token_endpoint_auth_method = \"\(.value.token_endpoint_auth_method)\";\n" else "" end) +
+  (if .value.userinfo_signed_response_alg != null then "        userinfo_signed_response_alg = \"\(.value.userinfo_signed_response_alg)\";\n" else "" end) +
+  "      };"
+')
+
+SETTINGS_BLOCK=$(echo "$DATA_JSON" | jq -r '
+  .settings.identity_providers.oidc as $oidc |
+  "      identity_providers.oidc = {\n" +
+  "        authorization_policies = {\n" +
+  (
+    [ $oidc.authorization_policies | to_entries[] |
+      "          \(.key) = {\n" +
+      "            default_policy = \"\(.value.default_policy)\";\n" +
+      "            rules = [\n" +
+      (
+        [ .value.rules[] |
+          "              {\n" +
+          "                policy = \"\(.policy)\";\n" +
+          "                subject = [ " + ([.subject[] | "\"\(.)\""] | join(" ")) + " ];\n" +
+          "              }"
+        ] | join("\n")
+      ) + "\n            ];\n" +
+      "          };"
+    ] | join("\n")
+  ) + "\n        };\n" +
+  "        claims_policies = {\n" +
+  (
+    [ $oidc.claims_policies | to_entries[] |
+      "          \(.key).id_token = [ " + ([.value.id_token[] | "\"\(.)\""] | join(" ")) + " ];"
+    ] | join("\n")
+  ) + "\n        };\n" +
+  "      };"
+')
+
+LLDAP_BLOCK=$(echo "$DATA_JSON" | jq -r '
+  .lldapGroups[] |
+  "      \(.) = {};"
+')
+
+# Render Nix buffer
+NIX_BUFFER=$(cat <<EOF
+# Auto-generated by scripts/gen-services-catalog on ${TIMESTAMP}
+# Static Service Catalog
+# Consolidates cross-host DNS mappings, remote Authelia OIDC clients & settings,
+# remote LLDAP groups, and multi-host dashboard mappings to decouple cross-host
+# Nix evaluation.
+{
+  lib,
+  systemInfo,
+  systemsConfig,
+  inputs,
+  ...
+}:
+with lib; let
+  domain = systemInfo.domain;
+  pveIP = systemsConfig.nixos-pveVM.hostIP;
+  vpsIP = systemsConfig.vps.hostIP;
+  pveSubdomain = systemsConfig.nixos-pveVM.subdomain;
+  vpsSubdomain = systemsConfig.vps.subdomain;
+
+  dashboards = {
+    grafana = {
+${GRAFANA_BLOCK}
+    };
+
+    openobserve = {
+${O2_BLOCK}
+    };
+  };
+in {
+  inherit dashboards;
+  grafanaDashboards = dashboards.grafana;
+  openobserveDashboards = dashboards.openobserve;
+
+  # Static Blocky DNS mappings for remote hosts (nixos-pveVM and vps)
+  dnsMapping = {
+    # nixos-pveVM
+    "*.\${pveSubdomain}.\${domain}" = pveIP;
+${PVE_DNS_BLOCK}
+
+    # vps
+    "*.\${vpsSubdomain}.\${domain}" = vpsIP;
+${VPS_DNS_BLOCK}
+  };
+
+  # Authelia OIDC client configurations for services running on remote hosts
+  authelia = {
+    clients = {
+${CLIENTS_BLOCK}
+    };
+
+    settings = {
+${SETTINGS_BLOCK}
+    };
+  };
+
+  # LLDAP bootstrap groups for services on remote hosts
+  lldap = {
+    groups = {
+${LLDAP_BLOCK}
+    };
+  };
+}
+EOF
+)
+
+if [ "$DRY_RUN" = true ]; then
+  echo ""
+  echo "=== [DRY RUN] Generated services-catalog.nix ==="
+  echo "$NIX_BUFFER"
+  echo "================================================"
+  echo ""
+  echo "✓ Dry run complete. No files were written to disk."
+  exit 0
+fi
+
+mkdir -p "$(dirname "$OUTPUT_FILE")"
+echo "$NIX_BUFFER" > "$OUTPUT_FILE"
+echo "→ Written to $OUTPUT_FILE"
+
+echo "→ Formatting with alejandra..."
+(cd "$NH_FLAKE" && nix fmt "$OUTPUT_FILE" 2>/dev/null || true)
+
+echo "✓ Service catalog generated successfully!"
