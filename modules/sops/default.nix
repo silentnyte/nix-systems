@@ -17,6 +17,7 @@ with lib; let
     else {
       owner = config.users.users.admin.name;
       group = config.users.users.admin.group;
+      mode = "0440";
     };
 
   # Read encrypted secrets from a sops YAML file and convert it into a Nix attribute set.
@@ -57,6 +58,7 @@ with lib; let
         then {
           owner = second;
           group = config.users.users.${second}.group;
+          mode = "0400";
         }
         else defaultOwnerConfig;
     in {
@@ -83,7 +85,11 @@ with lib; let
   # Sops files
   sopsFiles =
     [
-      config.sops.defaultSopsFile
+      (
+        if isHM
+        then secretsDir + "/secrets-common.yaml"
+        else config.sops.defaultSopsFile
+      )
     ]
     ++ systemExtraSopsFiles
     # Include system-specific secrets if they exist
@@ -92,46 +98,57 @@ with lib; let
 
   fullCfg = sopsFiles |> map (f: getSecretCfg f ownerConfig) |> mergeAttrsList;
 in {
-  options.modules.sops = {
-    enable = mkOption {
-      type = types.bool;
-      default = true;
-      description = "Enable sops-nix";
+  options =
+    {
+      modules.sops = {
+        enable = mkOption {
+          type = types.bool;
+          default = true;
+          description = "Enable sops-nix";
+        };
+        extraSopsFiles = mkOption {
+          type = types.listOf types.path;
+          default = [];
+          description = "Path to extra sops files containing encrypted secrets";
+        };
+        keyType = mkOption {
+          type = types.enum ["ssh" "keyFile"];
+          default = "ssh";
+          description = "Key source to decrypt secrets: 'ssh' (host SSH key) or 'keyFile' (age keys.txt). Defaults to 'ssh'.";
+        };
+        keyFile = mkOption {
+          type = types.nullOr types.str;
+          default = "${systemInfo.persistStateDir}/var/lib/sops-nix/keys.txt";
+          description = "Path to the key file used to decrypt secrets when keyType is 'keyFile'.";
+        };
+        sshKeyPath = mkOption {
+          type = types.str;
+          default = "/etc/ssh/ssh_host_ed25519_key";
+          description = "Path to the host SSH key used to decrypt secrets when keyType is 'ssh'.";
+        };
+      };
+    }
+    // optionalAttrs isHM {
+      sops.secrets = mkOption {
+        type = types.attrsOf (types.submodule {
+          options.path = mkOption {
+            type = types.str;
+            description = "Path to the decrypted secret";
+          };
+        });
+        default = {};
+        description = "Sops secret paths available to Home Manager stacks";
+      };
     };
-    extraSopsFiles = mkOption {
-      type = types.listOf types.path;
-      default = [];
-      description = "Path to extra sops files containing encrypted secrets";
-    };
-    keyType = mkOption {
-      type = types.enum ["ssh" "keyFile"];
-      default = "ssh";
-      description = "Key source to decrypt secrets: 'ssh' (host SSH key) or 'keyFile' (age keys.txt).";
-    };
-    keyFile = mkOption {
-      type = types.nullOr types.str;
-      default = "${systemInfo.persistStateDir}/var/lib/sops-nix/keys.txt";
-      description = "Path to the key file used to decrypt secrets when keyType is 'keyFile'.";
-    };
-    sshKeyPath = mkOption {
-      type = types.str;
-      default = "/etc/ssh/ssh_host_ed25519_key";
-      description = "Path to the host SSH key used to decrypt secrets when keyType is 'ssh'.";
-    };
-  };
 
-  imports = [
-    (
-      if isHM
-      then inputs.sops-nix.homeManagerModules.sops
-      else inputs.sops-nix.nixosModules.sops
-    )
-  ];
+  # System level runs sops-nix as root. Home Manager uses system-decrypted secrets.
+  imports = optional (!isHM) inputs.sops-nix.nixosModules.sops;
 
   config = mkMerge (
-    [
-      (mkIf cfg.enable {
-        # Common config
+    optional (!isHM) (
+      mkIf cfg.enable {
+        # NixOS system-level configuration: decrypt secrets using host key
+        environment.systemPackages = [pkgs.sops];
         sops = {
           defaultSopsFile = secretsDir + "/secrets-common.yaml";
           defaultSopsFormat = "yaml";
@@ -148,19 +165,18 @@ in {
           secrets = fullCfg;
           gnupg.sshKeyPaths = [];
         };
-      })
-    ]
-    ++ optional (!isHM) (
-      mkIf cfg.enable {
-        # NixOS specific
-        environment.systemPackages = [pkgs.sops];
         systemd.tmpfiles.rules = optional (cfg.keyType == "keyFile" && cfg.keyFile != null) "z ${cfg.keyFile} 0640 root root -";
       }
     )
     ++ optional isHM (
       mkIf cfg.enable {
-        # HM specific
+        # Home Manager configuration: point all secrets to /run/secrets/
         home.packages = [pkgs.sops];
+        sops.secrets =
+          fullCfg
+          |> mapAttrs (k: _: {
+            path = "/run/secrets/${k}";
+          });
       }
     )
   );
