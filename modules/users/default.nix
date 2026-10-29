@@ -41,6 +41,9 @@ in {
       description = mkDefault u.displayName;
       isNormalUser = mkDefault u.nixosDefaults.isNormalUser;
       extraGroups = mkDefault u.nixosDefaults.extraGroups;
+      openssh.authorizedKeys.keys = mkDefault (
+        u.authorizedKeys or (lib.optional (u ? sshPublicKey && u.sshPublicKey != "") u.sshPublicKey)
+      );
     }
     // optionalAttrs (u ? nixosDefaults && u.nixosDefaults ? shell) {
       shell = mkOverride 900 pkgs.${u.nixosDefaults.shell};

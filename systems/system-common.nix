@@ -42,7 +42,7 @@
       settings = {
         PermitRootLogin = "no";
         PasswordAuthentication = false;
-        AuthorizedKeysFile = ".ssh/authorized_keys .ssh/authorized_keys2 /etc/ssh/authorized_keys.d/%u /run/secrets/users/%u/ssh_authorized_keys";
+        AuthorizedKeysFile = ".ssh/authorized_keys .ssh/authorized_keys2 /etc/ssh/authorized_keys.d/%u";
       };
     };
 
