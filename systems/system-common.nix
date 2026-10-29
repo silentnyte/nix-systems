@@ -1,5 +1,9 @@
 # ./systems/system-common.nix
-{inputs, ...}: {
+{
+  inputs,
+  lib,
+  ...
+}: {
   # Common system configuration
   system.stateVersion = "25.11";
 
@@ -54,8 +58,14 @@
   };
 
   nixpkgs = {
-    # Allow unfree packages
-    config.allowUnfree = true;
+    # Restrict unfree software to explicitly audited packages
+    config = {
+      allowUnfree = false;
+      allowUnfreePredicate = pkg:
+        builtins.elem (lib.getName pkg) [
+          "vscode-server"
+        ];
+    };
 
     # overlays = [
     #   inputs.nix-vscode-extensions.overlays.default
