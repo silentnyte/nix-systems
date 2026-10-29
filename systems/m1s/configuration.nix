@@ -65,30 +65,32 @@
   ];
 
   # CONFIG: Enable NixOS System Modules
-  nsModules = lib.mkMerge [
-    (lib.myLib.enableModules [
-      # For rootless Podman to map multiple UIDs and GIDs inside a container (which is required by
-      # Grafana to handle plugins, and by Jellyfin for its abc user initialization),
-      # it relies on nsPodman and the setuid helper binary newuidmap (and newgidmap) on the host system
-      "nsNodeExporter"
-      "nsPersistence"
-      "nsPodman"
-      "nsTailscale"
-      "nsVscodeServer"
-    ])
-    {
-      nsPodman.enableBtrfs = true;
-      nsPersistence.extraDirectories = [
+  nsModules = {
+    nsNodeExporter.enable = true;
+
+    nsPersistence = {
+      enable = true;
+      extraDirectories = [
         "/etc/NetworkManager/system-connections"
       ];
-      nsTailscale = {
-        loginServer = "https://hs.${systemInfo.domain}";
-        trusted = false;
-        allowedTCPPorts = [443];
-        allowedUDPPorts = [];
-      };
-    }
-  ];
+    };
+
+    # For rootless Podman to map multiple UIDs and GIDs inside a container (which is required by
+    # Grafana to handle plugins, and by Jellyfin for its abc user initialization),
+    # it relies on nsPodman and the setuid helper binary newuidmap (and newgidmap) on the host system
+    nsPodman = {
+      enable = true;
+      enableBtrfs = true;
+    };
+
+    nsTailscale = {
+      enable = true;
+      loginServer = "https://hs.${systemInfo.domain}";
+      trusted = false;
+      allowedTCPPorts = [443];
+      allowedUDPPorts = [];
+    };
+  };
 
   # Permissions Fix for Podman on Btrfs
   # This ensures Btrfs can delete subvolumes without sudo

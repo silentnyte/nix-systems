@@ -39,29 +39,27 @@
   ];
 
   # CONFIG: Enable NixOS System Modules
-  nsModules = lib.mkMerge [
-    (lib.myLib.enableModules [
-      # For rootless Podman to map multiple UIDs and GIDs inside a container (which is required by
-      # Grafana to handle plugins, and by Jellyfin for its abc user initialization),
-      # it relies on nsPodman and the setuid helper binary newuidmap (and newgidmap) on the host system
-      "nsNodeExporter"
-      "nsPersistence"
-      "nsPodman"
-      "nsTailscale"
-      "nsVscodeServer"
-    ])
-    {
-      nsTailscale = {
-        loginServer = "https://hs.${systemInfo.domain}";
-        trusted = false;
-        allowedTCPPorts = [
-          80
-          443
-        ];
-        allowedUDPPorts = [];
-      };
-    }
-  ];
+  nsModules = {
+    nsNodeExporter.enable = true;
+
+    nsPersistence.enable = true;
+
+    # For rootless Podman to map multiple UIDs and GIDs inside a container (which is required by
+    # Grafana to handle plugins, and by Jellyfin for its abc user initialization),
+    # it relies on nsPodman and the setuid helper binary newuidmap (and newgidmap) on the host system
+    nsPodman.enable = true;
+
+    nsTailscale = {
+      enable = true;
+      loginServer = "https://hs.${systemInfo.domain}";
+      trusted = false;
+      allowedTCPPorts = [
+        80
+        443
+      ];
+      allowedUDPPorts = [];
+    };
+  };
 
   # Networking configuration
   networking = {

@@ -1,9 +1,9 @@
-{lib, ...}: {
+{...}: {
   # CONFIG: Enable Home-Manager Modules
-  hmModules = lib.myLib.enableModules [
-    "hmTidy"
-    "hmNeoVim"
-    "hmShells"
-    "hmVscodeServer"
-  ];
+  hmModules = {
+    hmTidy.enable = true;
+    hmNeoVim.enable = true;
+    hmShells.enable = true;
+    hmVscodeServer.enable = true;
+  };
 }

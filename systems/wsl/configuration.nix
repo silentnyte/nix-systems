@@ -39,18 +39,17 @@
   boot.binfmt.emulatedSystems = ["aarch64-linux"];
 
   # CONFIG: Enable NixOS System Modules
-  nsModules = lib.mkMerge [
-    (lib.myLib.enableModules [
-      # "nsDisko"
-      # "nsNodeExporter"
-      "nsPersistence"
-      "nsPodman"
-      "nsVscodeServer"
-    ])
-    {
-      nsPersistence.enableImpermanence = false;
-    }
-  ];
+  nsModules = {
+    nsPersistence = {
+      enable = true;
+      enableImpermanence = false;
+    };
+
+    # For rootless Podman to map multiple UIDs and GIDs inside a container (which is required by
+    # Grafana to handle plugins, and by Jellyfin for its abc user initialization),
+    # it relies on nsPodman and the setuid helper binary newuidmap (and newgidmap) on the host system
+    nsPodman.enable = true;
+  };
 
   # Dev environment tools
   environment.systemPackages = with pkgs; [
