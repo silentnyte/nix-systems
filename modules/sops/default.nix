@@ -103,10 +103,20 @@ in {
       default = [];
       description = "Path to extra sops files containing encrypted secrets";
     };
+    keyType = mkOption {
+      type = types.enum ["ssh" "keyFile"];
+      default = "ssh";
+      description = "Key source to decrypt secrets: 'ssh' (host SSH key) or 'keyFile' (age keys.txt).";
+    };
     keyFile = mkOption {
+      type = types.nullOr types.str;
+      default = "${systemInfo.persistStateDir}/var/lib/sops-nix/keys.txt";
+      description = "Path to the key file used to decrypt secrets when keyType is 'keyFile'.";
+    };
+    sshKeyPath = mkOption {
       type = types.str;
-      description = "Path to the key file used to decrypt secrets";
-      default = "${systemInfo.persistStorageDir}/nix-platform/nix-private/keys.txt";
+      default = "/etc/ssh/ssh_host_ed25519_key";
+      description = "Path to the host SSH key used to decrypt secrets when keyType is 'ssh'.";
     };
   };
 
@@ -125,9 +135,17 @@ in {
         sops = {
           defaultSopsFile = secretsDir + "/secrets-common.yaml";
           defaultSopsFormat = "yaml";
-          age.keyFile = cfg.keyFile;
+          age = {
+            keyFile =
+              if cfg.keyType == "keyFile"
+              then cfg.keyFile
+              else null;
+            sshKeyPaths =
+              if cfg.keyType == "ssh"
+              then [cfg.sshKeyPath]
+              else [];
+          };
           secrets = fullCfg;
-          age.sshKeyPaths = [];
           gnupg.sshKeyPaths = [];
         };
       })
@@ -136,9 +154,7 @@ in {
       mkIf cfg.enable {
         # NixOS specific
         environment.systemPackages = [pkgs.sops];
-        systemd.tmpfiles.rules = [
-          "z ${cfg.keyFile} 0640 root root -"
-        ];
+        systemd.tmpfiles.rules = optional (cfg.keyType == "keyFile" && cfg.keyFile != null) "z ${cfg.keyFile} 0640 root root -";
       }
     )
     ++ optional isHM (
