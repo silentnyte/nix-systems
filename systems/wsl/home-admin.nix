@@ -23,13 +23,13 @@
     NH_FLAKE = "${systemInfo.persistStorageDir}/nix-platform/nix-system-config";
     NH_PRIVATE = "${systemInfo.persistStorageDir}/nix-platform/nix-private";
     PLATFORM_DIR = "${systemInfo.persistStorageDir}/nix-platform";
-    SOPS_AGE_KEY_FILE = "${systemInfo.persistStorageDir}/nix-platform/nix-private/keys.txt";
+    SOPS_AGE_KEY_FILE = "${systemInfo.persistStorageDir}/nix-platform/nix-private/secrets/keys.txt";
   };
 
   programs.ssh = {
     enable = true;
     enableDefaultConfig = false;
-    settings = {
+    matchBlocks = {
       # Admin access (for sudo, system maintenance)
       m1s = {
         host = "m1s";
@@ -145,7 +145,4 @@
     # System rebuilds
     nh
   ];
-
-  # Disable sops secrets decryption on WSL for initial setup
-  # modules.sops.enable = false;
 }

@@ -5,7 +5,6 @@
   lib,
   inputs,
   usersInfo,
-  hmUser,
   outputs,
   ...
 }:
@@ -38,19 +37,6 @@ in {
   #     groups = config.hmStacks.lldap.bootstrap.groups;
   #   })
   # ];
-
-  modules.sops.extraSopsFiles = let
-    # Target LDAP users that store secrets in a "users/" prefix who aren't the current runner
-    extraLdapUsers =
-      lib.filterAttrs (
-        name: u:
-          builtins.hasAttr "ldap" u
-          && lib.hasPrefix "users/" u.ldap.password_secret_key
-          && name != hmUser.userName
-      )
-      usersInfo;
-  in
-    lib.mapAttrsToList (name: _: "${inputs.nix-private}/home/secrets-${name}.yaml") extraLdapUsers;
 
   # CONFIG: Home-Manager Quadlet-Nix Stacks Configuration
   hmStacks = {
@@ -188,6 +174,7 @@ in {
     ntfy = {
       enable = true;
       ntfyAdminToken = config.sops.secrets."ntfy/ntfy_admin_token".path;
+      ntfyAlertToken = config.sops.secrets."ntfy/ntfy_alert_token".path;
       ntfyAuthTokens = config.sops.secrets."ntfy/ntfy_auth_tokens".path;
       ntfyAuthUsers = config.sops.secrets."ntfy/ntfy_auth_users".path;
     };

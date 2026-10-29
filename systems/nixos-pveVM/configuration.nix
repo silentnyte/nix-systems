@@ -1,6 +1,7 @@
 {
   pkgs,
   lib,
+  config,
   systemInfo,
   systemsConfig,
   ...
@@ -29,6 +30,13 @@
     "net.ipv4.ip_forward" = 1;
     "vm.overcommit_memory" = 1;
   };
+
+  # CONFIG: Sops Secret Files
+  modules.sops.sopsFiles = [
+    "secrets-apps.yaml"
+    "secrets-observe.yaml"
+    "secrets-test.yaml"
+  ];
 
   # CONFIG: Enable NixOS System Modules
   nsModules = lib.mkMerge [
@@ -151,4 +159,24 @@
   #   enable = true;
   #   allowReboot = false;
   # };
+  # Sops Templates for Container Environment Files (decrypted by root at system level)
+  sops.templates = {
+    "alertmanager-ntfy-auth.yml" = {
+      content = ''
+        ntfy:
+          auth:
+            token: "${config.sops.placeholder."ntfy/ntfy_alert_token"}"
+      '';
+      owner = "vops";
+      group = "users";
+      mode = "0440";
+    };
+
+    "syncstorage-rs-db-url" = {
+      content = "postgres://syncstorage-rs_db_user:${config.sops.placeholder."syncstorage-rs/db_password"}@127.0.0.1:5432/syncstorage-rs";
+      owner = "vops";
+      group = "users";
+      mode = "0440";
+    };
+  };
 }

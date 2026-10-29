@@ -25,6 +25,11 @@
     algorithm = "zstd";
   };
 
+  # CONFIG: Sops Secret Files
+  modules.sops.sopsFiles = [
+    "secrets-edge.yaml"
+  ];
+
   # CONFIG: Enable NixOS System Modules
   nsModules = lib.mkMerge [
     (lib.myLib.enableModules [

@@ -41,6 +41,9 @@ in {
       description = mkDefault u.displayName;
       isNormalUser = mkDefault u.nixosDefaults.isNormalUser;
       extraGroups = mkDefault u.nixosDefaults.extraGroups;
+      openssh.authorizedKeys.keys = mkDefault (
+        u.authorizedKeys or (lib.optional (u ? sshPublicKey && u.sshPublicKey != "") u.sshPublicKey)
+      );
     }
     // optionalAttrs (u ? nixosDefaults && u.nixosDefaults ? shell) {
       shell = mkOverride 900 pkgs.${u.nixosDefaults.shell};
@@ -48,4 +51,16 @@ in {
     // optionalAttrs (u ? nixosDefaults && u.nixosDefaults.isNormalUser) {
       linger = mkDefault u.nixosDefaults.linger;
     });
+
+  # Ensure Home Manager finishes linking files (e.g. Quadlet .container units)
+  # before systemd-logind starts lingered user@<uid>.service instances on boot.
+  systemd.services = listToAttrs (
+    map (username: let
+      u = usersInfo.${username};
+    in
+      nameValuePair "home-manager-${username}" {
+        before = ["user@${toString u.uid}.service"];
+      })
+    systemInfo.users
+  );
 }

@@ -20,21 +20,6 @@ with lib; let
     sourceHosts = ["m1s"];
   };
 in {
-  # Sops Templates for Container Environment Files
-  sops.templates = {
-    "alertmanager-ntfy-auth.yml" = {
-      content = ''
-        ntfy:
-          auth:
-            token: "${config.sops.placeholder."ntfy/ntfy_admin_token"}"
-      '';
-    };
-
-    "syncstorage-rs-db-url" = {
-      content = "postgres://syncstorage-rs_db_user:${config.sops.placeholder."syncstorage-rs/db_password"}@127.0.0.1:5432/syncstorage-rs";
-    };
-  };
-
   # CONFIG: Home-Manager Quadlet-Nix Stacks Configuration
   hmStacks = {
     common = {
@@ -92,7 +77,7 @@ in {
 
     gatus = {
       enable = true;
-      ntfyAdminToken = config.sops.secrets."ntfy/ntfy_admin_token".path;
+      ntfyAlertToken = config.sops.secrets."ntfy/ntfy_alert_token".path;
       # extraEndpoints = [
       #   {
       #     name = "CrowdSec LAPI (m1s)";

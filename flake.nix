@@ -100,7 +100,6 @@
             usersInfo
             systemsConfig
             ;
-          isHM = false;
         };
         modules =
           [
@@ -115,7 +114,6 @@
             home-manager.nixosModules.home-manager
             {
               home-manager.sharedModules = [
-                ./modules/sops
                 ./home/home-common.nix
                 inputs.hm-modules.homeManagerModules.default
               ];
@@ -132,7 +130,6 @@
                   systemsConfig
                   ;
                 unstable = inputs.nixpkgs-unstable.legacyPackages.${systemInfo.system};
-                isHM = true;
               };
               home-manager.users = userConfigs;
             }
@@ -161,10 +158,8 @@
     #         systemInfo
     #         username
     #         ;
-    #       isHM = true;
     #     };
     #     modules = [
-    #       ./modules/sops
     #       ./home/home-common.nix
     #       inputs.hm-modules.homeManagerModules.default
     #       hmConfig

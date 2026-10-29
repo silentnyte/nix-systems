@@ -72,7 +72,7 @@ in {
       path = "${systemInfo.persistBackupDir}/repos/m1s";
       user = "borg";
       group = "borg";
-      authorizedKeys = lib.optional (systemsConfig.m1s.borgPublicKey != "") systemsConfig.m1s.borgPublicKey;
+      authorizedKeysAppendOnly = lib.optional (systemsConfig.m1s.borgPublicKey != "") systemsConfig.m1s.borgPublicKey;
       quota = "50G";
     };
     vps = {
