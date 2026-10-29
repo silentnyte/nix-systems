@@ -21,19 +21,19 @@ with lib; let
   };
 in {
   # Sops Templates for Container Environment Files
-  sops.templates = {
-    "alertmanager-ntfy-auth.yml" = {
-      content = ''
-        ntfy:
-          auth:
-            token: "${config.sops.placeholder."ntfy/ntfy_alert_token"}"
-      '';
-    };
+  # sops.templates = {
+  #   "alertmanager-ntfy-auth.yml" = {
+  #     content = ''
+  #       ntfy:
+  #         auth:
+  #           token: "${config.sops.placeholder."ntfy/ntfy_alert_token"}"
+  #     '';
+  #   };
 
-    "syncstorage-rs-db-url" = {
-      content = "postgres://syncstorage-rs_db_user:${config.sops.placeholder."syncstorage-rs/db_password"}@127.0.0.1:5432/syncstorage-rs";
-    };
-  };
+  #   "syncstorage-rs-db-url" = {
+  #     content = "postgres://syncstorage-rs_db_user:${config.sops.placeholder."syncstorage-rs/db_password"}@127.0.0.1:5432/syncstorage-rs";
+  #   };
+  # };
 
   # CONFIG: Home-Manager Quadlet-Nix Stacks Configuration
   hmStacks = {
@@ -54,7 +54,8 @@ in {
     alertmanager = {
       enable = true;
       ntfy = {
-        tokenFile = config.sops.templates."alertmanager-ntfy-auth.yml".path;
+        # tokenFile = config.sops.templates."alertmanager-ntfy-auth.yml".path;
+        tokenFile = "/run/secrets/alertmanager-ntfy-auth.yml";
       };
     };
 
@@ -191,7 +192,8 @@ in {
       enable = true;
       masterSecret = config.sops.secrets."syncstorage-rs/master_secret".path;
       dbPassword = config.sops.secrets."syncstorage-rs/db_password".path;
-      databaseUrl = config.sops.templates."syncstorage-rs-db-url".path;
+      # databaseUrl = config.sops.templates."syncstorage-rs-db-url".path;
+      databaseUrl = "/run/secrets/syncstorage-rs-db-url";
     };
 
     traefik = {
