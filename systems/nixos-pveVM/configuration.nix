@@ -31,6 +31,13 @@
     "vm.overcommit_memory" = 1;
   };
 
+  # CONFIG: Sops Secret Files
+  modules.sops.sopsFiles = [
+    "secrets-apps.yaml"
+    "secrets-observe.yaml"
+    "secrets-test.yaml"
+  ];
+
   # CONFIG: Enable NixOS System Modules
   nsModules = lib.mkMerge [
     (lib.myLib.enableModules [

@@ -145,7 +145,4 @@
     # System rebuilds
     nh
   ];
-
-  # Disable sops secrets decryption on WSL for initial setup
-  # modules.sops.enable = false;
 }
