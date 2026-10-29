@@ -26,7 +26,7 @@ in {
       content = ''
         ntfy:
           auth:
-            token: "${config.sops.placeholder."ntfy/ntfy_admin_token"}"
+            token: "${config.sops.placeholder."ntfy/ntfy_alert_token"}"
       '';
     };
 
@@ -92,7 +92,7 @@ in {
 
     gatus = {
       enable = true;
-      ntfyAdminToken = config.sops.secrets."ntfy/ntfy_admin_token".path;
+      ntfyAlertToken = config.sops.secrets."ntfy/ntfy_alert_token".path;
       # extraEndpoints = [
       #   {
       #     name = "CrowdSec LAPI (m1s)";

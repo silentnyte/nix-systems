@@ -458,7 +458,7 @@ lib: pkgs: {
           DUR=" in $(( $(date +%s) - START ))s"
         fi
 
-        TOKEN=$(cat "${config.sops.secrets."ntfy/ntfy_admin_token".path}" 2>/dev/null || true)
+        TOKEN=$(cat "${config.sops.secrets."ntfy/ntfy_alert_token".path}" 2>/dev/null || true)
         AUTH_HEADER=()
         if [ -n "$TOKEN" ]; then
           AUTH_HEADER=(-H "Authorization: Bearer $TOKEN")
