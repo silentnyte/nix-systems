@@ -12,6 +12,11 @@
     };
     impermanence = {
       url = "github:nix-community/impermanence";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.home-manager.follows = "home-manager";
+    };
+    quadlet-nix = {
+      url = "github:SEIAROTg/quadlet-nix";
     };
     nixos-wsl = {
       url = "github:nix-community/NixOS-WSL/main";
@@ -25,16 +30,22 @@
       # url = "github:silentnyte/nix-quadlet-stacks";
       url = "path:/persist/storage/nix-platform/nix-quadlet-stacks";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.home-manager.follows = "home-manager";
+      inputs.quadlet-nix.follows = "quadlet-nix";
     };
     hm-modules = {
       # url = "github:silentnyte/hm-modules";
       url = "path:/persist/storage/nix-platform/hm-modules";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.home-manager.follows = "home-manager";
+      inputs.quadlet-nix.follows = "quadlet-nix";
     };
     nix-system-modules = {
       # url = "github:silentnyte/nix-system-modules";
       url = "path:/persist/storage/nix-platform/nix-system-modules";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.impermanence.follows = "impermanence";
+      inputs.quadlet-nix.follows = "quadlet-nix";
     };
     nix-private = {
       # url = "path:./secrets";
