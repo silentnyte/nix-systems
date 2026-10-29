@@ -1,4 +1,4 @@
-{...}: {
+_: {
   # CONFIG: Enable Home-Manager Modules
   hmModules = {
     hmTidy.enable = true;
