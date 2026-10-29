@@ -231,6 +231,11 @@ in {
 
   virtualisation.quadlet.containers.homeassistant = {
     traefik-ext.enable = false;
+    # `lib.mkForce` is intentionally required here:
+    # - `stack-defaults.nix` uses `mkBefore` (priority 100) on `networks` and `addHosts` so extension modules
+    #   (`socket-proxy-ext`) concatenate lists rather than overwriting `traefik-proxy`.
+    # - Because Podman prohibits mixing `"host"` networking or `publishPorts` with bridge networks,
+    #   host-networked containers must use `mkForce` to replace the default list instead of merging.
     containerConfig = {
       networks = lib.mkForce ["host"];
       publishPorts = lib.mkForce [];
