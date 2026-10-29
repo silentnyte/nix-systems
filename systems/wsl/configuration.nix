@@ -41,7 +41,6 @@
   # CONFIG: Enable NixOS System Modules
   nsModules = lib.mkMerge [
     (lib.myLib.enableModules [
-      # "nsBtrbkSnapshots"
       # "nsDisko"
       # "nsNodeExporter"
       "nsPersistence"

@@ -36,10 +36,8 @@
       # For rootless Podman to map multiple UIDs and GIDs inside a container (which is required by
       # Grafana to handle plugins, and by Jellyfin for its abc user initialization),
       # it relies on nsPodman and the setuid helper binary newuidmap (and newgidmap) on the host system
-      # "nsBtrbkSnapshots"
       "nsCrowdsecFirewallBouncer"
       "nsNodeExporter"
-      "nsOomd"
       "nsPersistence"
       "nsPodman"
       "nsTailscale"
