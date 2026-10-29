@@ -10,12 +10,6 @@
 with lib; let
   cfg = config.modules.sops;
 
-  # Configuration based on context
-  userName =
-    if isHM
-    then config.home.username
-    else systemInfo.adminUser.userName;
-
   # Owner config
   ownerConfig =
     if isHM
@@ -77,26 +71,24 @@ with lib; let
     |> (keys: mapSecrets keys ownerConfig)
     |> mapAttrs (_: v: v // {inherit sopsFile;});
 
-  systemSecretsFile = inputs.nix-private + "/systems/secrets-${systemInfo.systemName}.yaml";
-  userSecretsFile = inputs.nix-private + "/home/secrets-${userName}.yaml";
+  secretsDir = inputs.nix-private + "/secrets";
 
-  userSecretsFiles =
-    if isHM
-    then [userSecretsFile]
-    else map (u: inputs.nix-private + "/home/secrets-${u}.yaml") systemInfo.users;
+  systemSecretsFile = secretsDir + "/systems/secrets-${systemInfo.systemName}.yaml";
 
-  existingUserSecretsFiles = filter builtins.pathExists userSecretsFiles;
+  systemExtraSopsFiles =
+    (systemInfo.extraSopsFiles or [])
+    |> map (f: secretsDir + "/${f}")
+    |> filter builtins.pathExists;
 
   # Sops files
   sopsFiles =
     [
       config.sops.defaultSopsFile
     ]
-    ++ cfg.extraSopsFiles
+    ++ systemExtraSopsFiles
     # Include system-specific secrets if they exist
     ++ optional (builtins.pathExists systemSecretsFile) systemSecretsFile
-    # Include user-specific secrets if they exist
-    ++ existingUserSecretsFiles;
+    ++ cfg.extraSopsFiles;
 
   fullCfg = sopsFiles |> map (f: getSecretCfg f ownerConfig) |> mergeAttrsList;
 in {
@@ -131,7 +123,7 @@ in {
       (mkIf cfg.enable {
         # Common config
         sops = {
-          defaultSopsFile = inputs.nix-private + "/secrets.yaml";
+          defaultSopsFile = secretsDir + "/secrets-common.yaml";
           defaultSopsFormat = "yaml";
           age.keyFile = cfg.keyFile;
           secrets = fullCfg;
@@ -145,7 +137,7 @@ in {
         # NixOS specific
         environment.systemPackages = [pkgs.sops];
         systemd.tmpfiles.rules = [
-          "z ${cfg.keyFile} 0644 root root -"
+          "z ${cfg.keyFile} 0640 root root -"
         ];
       }
     )
