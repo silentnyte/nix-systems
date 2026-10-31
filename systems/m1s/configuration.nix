@@ -43,10 +43,8 @@
   # Enable generic extlinux.conf generation, which U-Boot supports natively
   boot.loader.generic-extlinux-compatible.enable = lib.mkDefault true;
 
-  # Enable unprivileged ports for use with containers
+  # Memory overcommit required for Redis/Valkey (Authelia session cache) background saving
   boot.kernel.sysctl = {
-    "net.ipv4.ip_unprivileged_port_start" = 0;
-    "net.ipv4.ip_forward" = 1;
     "vm.overcommit_memory" = 1;
   };
 
@@ -107,7 +105,13 @@
     ];
   };
 
+  # Isolate untrusted IoT VLAN (VLAN 30):
+  # - denyInterfaces: Stops host Avahi mDNS responder from advertising m1s.local on IoT VLAN.
+  # - openFirewall = false: Disables NixOS's default interface-blind global rules (-p tcp --dport 22/5353),
+  #   preventing SSH and Avahi from bleeding onto the IoT VLAN. Ports are scoped strictly per-interface below.
   services.avahi.denyInterfaces = ["iot"];
+  services.avahi.openFirewall = false;
+  services.openssh.openFirewall = false;
 
   # Networking configuration
   networking = {
@@ -135,21 +139,31 @@
     # CONFIG: NixOS System Firewall Configuration
     firewall = {
       enable = true;
-      allowedTCPPorts = [
-        53
-        80
-        443
-        2222
-        8123 # Home Assistant Web UI
-      ];
-      allowedUDPPorts = [
-        53
-        5353 # mDNS (Matter, HomeKit, Google Cast, ESPHome)
-      ];
-      interfaces."iot" = {
+      interfaces."end0" = {
+        allowedTCPPorts = [
+          22 # Need because openFirewall = false
+          53
+          80
+          443
+          2222
+        ];
         allowedUDPPorts = [
-          5540 # Matter commissioning & discovery
+          53
+          5353 # mDNS (Matter, HomeKit, Google Cast, ESPHome)
+        ];
+      };
+      interfaces."iot" = {
+        allowedTCPPorts = [];
+        allowedUDPPorts = [
+          53
+          1883 # MQTT
           1900 # SSDP / UPnP discovery
+          5353 # mDNS (Matter, HomeKit, Google Cast, ESPHome device discovery)
+          5540 # Matter commissioning & discovery
+          5683 # CoAP (Matter, Thread, Zigbee)
+          6053 # ESPHome device discovery
+          8123 # Home Assistant Web UI
+          8883 # MQTT over TLS
         ];
       };
     };
