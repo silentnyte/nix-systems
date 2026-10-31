@@ -1,6 +1,7 @@
 {
   pkgs,
   systemInfo,
+  systemsConfig,
   inputs,
   ...
 }: {
@@ -32,6 +33,10 @@
     inherit (systemInfo) hostName;
     resolvconf.extraOptions = ["timeout:2"];
     firewall.enable = false; # WSL handles Windows side firewall, usually bypasses guest firewall
+
+    # Resolve the Headscale control server without DNS so tailscaled can join the mesh
+    # even when DNS is unavailable.
+    hosts."${systemsConfig.vps.hostIP}" = ["hs.${systemInfo.domain}"];
   };
 
   # Enable aarch64-linux emulation
@@ -48,6 +53,15 @@
     # Grafana to handle plugins, and by Jellyfin for its abc user initialization),
     # it relies on nsPodman and the setuid helper binary newuidmap (and newgidmap) on the host system
     nsPodman.enable = true;
+
+    # Required for Antigravity AI / VS Code server (enables nix-ld and auto-fix patching for .antigravity-ide-server)
+    nsVscodeServer.enable = true;
+
+    nsTailscale = {
+      enable = true;
+      loginServer = "https://hs.${systemInfo.domain}";
+      trusted = true;
+    };
   };
 
   # Dev environment tools

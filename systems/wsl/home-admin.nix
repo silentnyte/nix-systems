@@ -2,6 +2,7 @@
   lib,
   pkgs,
   systemInfo,
+  systemsConfig,
   unstable,
   ...
 }: {
@@ -48,7 +49,7 @@
       };
       vps = {
         host = "vps";
-        hostname = "vps.local";
+        hostname = systemsConfig.vps.tsIP;
         user = "admin";
       };
 
@@ -70,7 +71,7 @@
       };
       vps-vops = {
         host = "vps-vops";
-        hostname = "vps.local";
+        hostname = systemsConfig.vps.tsIP;
         user = "vops";
       };
     };
@@ -82,20 +83,20 @@
     nhp = "nh os switch -- --override-input nix-private path:$NH_PRIVATE";
     nhr = "nh-remote";
 
-    # Remote deployments using *.local
+    # Remote deployments using *.local / Tailscale
     nh-m1s = "nh os switch -H m1s --target-host admin@m1s.local --elevation-strategy passwordless -- --override-input nix-private path:$NH_PRIVATE";
     nh-pve = "nh os switch -H nixos-pveVM --target-host admin@nixos-pveVM.local --elevation-strategy passwordless -- --override-input nix-private path:$NH_PRIVATE";
-    nh-vps = "nh os switch -H vps --target-host admin@vps.local --elevation-strategy passwordless -- --override-input nix-private path:$NH_PRIVATE";
+    nh-vps = "nh os switch -H vps --target-host admin@${systemsConfig.vps.tsIP} --elevation-strategy passwordless -- --override-input nix-private path:$NH_PRIVATE";
 
     # System maintenance (clean journal & reboot)
     flush-m1s = "ssh admin@m1s.local \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
     flush-pve = "ssh admin@nixos-pveVM.local \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
-    flush-vps = "ssh admin@vps.local \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
+    flush-vps = "ssh admin@${systemsConfig.vps.tsIP} \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
 
     # User systemd service units (vops)
     svc-m1s = "ssh admin@m1s.local \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
     svc-pve = "ssh admin@nixos-pveVM.local \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
-    svc-vps = "ssh admin@vps.local \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
+    svc-vps = "ssh admin@${systemsConfig.vps.tsIP} \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
 
     # Podman container status via SSH
     pods-m1s = "pod-ps m1s";
