@@ -15,14 +15,20 @@
         service = "pve";
         entryPoints = ["websecure"];
         tls = {};
-        middlewares = ["private-chain@file"];
+        middlewares = [
+          "authelia@file"
+          "private-chain@file"
+        ];
       };
       unifi = {
         rule = "Host(`unifi.${systemInfo.domain}`)";
         service = "unifi";
         entryPoints = ["websecure"];
         tls = {};
-        middlewares = ["private-chain@file"];
+        middlewares = [
+          "authelia@file"
+          "private-chain@file"
+        ];
       };
     };
 
