@@ -3,10 +3,6 @@
   config,
   ...
 }: {
-  imports = [
-    ./edge-ingress.nix
-  ];
-
   # Direct telemetry endpoints to host gateway (169.254.1.2) so Alloy routes locally through Traefik
   virtualisation.quadlet.containers.alloy.containerConfig.addHosts = [
     "loki.${systemInfo.domain}:169.254.1.2"
@@ -24,12 +20,6 @@
       authUrl = "https://auth.${systemInfo.domain}";
       lokiUrl = "https://loki.${systemInfo.domain}";
       prometheusUrl = "https://prometheus.${systemInfo.domain}";
-      smtp = {
-        host = "smtp.gmail.com";
-        username = config.sops.secrets."smtp/username".path;
-        password = config.sops.secrets."smtp/password".path;
-        fromAddress = config.sops.secrets."smtp/from_address".path;
-      };
     };
 
     alloy = {
@@ -40,6 +30,8 @@
     crowdsec = {
       enable = true;
       acquis.enable = true;
+      # firewallBouncer requires debian based version to read host journal
+      imageVersion = "v1.8.1-debian";
       firewallBouncer = {
         enable = true;
         key = config.sops.secrets."crowdsec/bouncer_key_firewall".path;
@@ -87,6 +79,7 @@
 
     traefik = {
       enable = true;
+      edgeIngress.enable = true;
       remoteExport.enable = true;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
     };

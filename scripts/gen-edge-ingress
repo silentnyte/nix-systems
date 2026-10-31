@@ -176,8 +176,6 @@ NIX_BUFFER=$(cat <<EOF
 
 {systemsConfig ? {}, ...}: {
   hmStacks.traefik.edgeIngress = {
-    enable = true;
-
     nodeAddresses = {
       m1s = systemsConfig.m1s.tsIP;
       nixos-pveVM = systemsConfig.nixos-pveVM.tsIP;
@@ -188,33 +186,75 @@ NIX_BUFFER=$(cat <<EOF
 EOF
 )
 
-# Sort services and group or format them cleanly
-SERVICE_KEYS=$(echo "$MERGED_SERVICES" | jq -r 'keys[]' | sort)
+format_service() {
+  local svc="$1"
+  local is_commented="$2"
+  local pfx_outer="      "
+  local pfx_inner="        "
+  if [ "$is_commented" = true ]; then
+    pfx_outer="      # "
+    pfx_inner="      #   "
+  fi
 
-for svc in $SERVICE_KEYS; do
-  SVC_NODE=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].node')
-  SVC_MODE=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].mode')
-  SVC_SUB=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].subdomain')
-  SVC_PORT=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].port')
-  SVC_SCHEME=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].scheme')
+  local SVC_NODE=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].node')
+  local SVC_MODE=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].mode')
+  local SVC_SUB=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].subdomain')
+  local SVC_PORT=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].port')
+  local SVC_SCHEME=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].scheme')
 
-  NIX_BUFFER+=$'\n'
-  NIX_BUFFER+="      ${svc} = {"$'\n'
-  NIX_BUFFER+="        mode = \"${SVC_MODE}\";"$'\n'
-  NIX_BUFFER+="        node = \"${SVC_NODE}\";"$'\n'
+  local buf=""
+  buf+="${pfx_outer}${svc} = {"$'\n'
+  buf+="${pfx_inner}mode = \"${SVC_MODE}\";"$'\n'
+  buf+="${pfx_inner}node = \"${SVC_NODE}\";"$'\n'
 
   if [ "$SVC_SUB" != "null" ] && [ -n "$SVC_SUB" ] && [ "$SVC_SUB" != "$svc" ]; then
-    NIX_BUFFER+="        subdomain = \"${SVC_SUB}\";"$'\n'
+    buf+="${pfx_inner}subdomain = \"${SVC_SUB}\";"$'\n'
   fi
   if [ "$SVC_PORT" != "null" ] && [ -n "$SVC_PORT" ] && [ "$SVC_PORT" != "443" ]; then
-    NIX_BUFFER+="        port = ${SVC_PORT};"$'\n'
+    buf+="${pfx_inner}port = ${SVC_PORT};"$'\n'
   fi
   if [ "$SVC_SCHEME" != "null" ] && [ -n "$SVC_SCHEME" ] && [ "$SVC_SCHEME" != "https" ]; then
-    NIX_BUFFER+="        scheme = \"${SVC_SCHEME}\";"$'\n'
+    buf+="${pfx_inner}scheme = \"${SVC_SCHEME}\";"$'\n'
   fi
 
-  NIX_BUFFER+="      };"$'\n'
-done
+  buf+="${pfx_outer}};"$'\n'
+  echo "$buf"
+}
+
+# Group services by mode
+PUBLIC_KEYS=$(echo "$MERGED_SERVICES" | jq -r 'to_entries[] | select(.value.mode == "public") | .key' | sort)
+PRIVATE_KEYS=$(echo "$MERGED_SERVICES" | jq -r 'to_entries[] | select(.value.mode == "private") | .key' | sort)
+BLOCKED_KEYS=$(echo "$MERGED_SERVICES" | jq -r 'to_entries[] | select(.value.mode != "public" and .value.mode != "private") | .key' | sort)
+
+if [ -n "$PUBLIC_KEYS" ]; then
+  NIX_BUFFER+=$'\n'
+  NIX_BUFFER+="      # --------------------------------------------------------------------------"$'\n'
+  NIX_BUFFER+="      # Public Web Services (Forwarded from Edge with public-chain)"$'\n'
+  NIX_BUFFER+="      # --------------------------------------------------------------------------"$'\n'
+  for svc in $PUBLIC_KEYS; do
+    NIX_BUFFER+="$(format_service "$svc" false)"$'\n\n'
+  done
+fi
+
+if [ -n "$PRIVATE_KEYS" ]; then
+  NIX_BUFFER+=$'\n'
+  NIX_BUFFER+="      # --------------------------------------------------------------------------"$'\n'
+  NIX_BUFFER+="      # Private Telemetry Services (Forwarded from Edge with private-chain)"$'\n'
+  NIX_BUFFER+="      # --------------------------------------------------------------------------"$'\n'
+  for svc in $PRIVATE_KEYS; do
+    NIX_BUFFER+="$(format_service "$svc" false)"$'\n\n'
+  done
+fi
+
+if [ -n "$BLOCKED_KEYS" ]; then
+  NIX_BUFFER+=$'\n'
+  NIX_BUFFER+="      # --------------------------------------------------------------------------"$'\n'
+  NIX_BUFFER+="      # Blocked Services (Uncomment and set mode to enable ingress)"$'\n'
+  NIX_BUFFER+="      # --------------------------------------------------------------------------"$'\n'
+  for svc in $BLOCKED_KEYS; do
+    NIX_BUFFER+="$(format_service "$svc" true)"$'\n\n'
+  done
+fi
 
 NIX_BUFFER+=$(cat <<EOF
     };
