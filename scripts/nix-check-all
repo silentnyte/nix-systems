@@ -10,37 +10,49 @@
 #   1. deadnix nix-system-config hm-modules nix-system-modules nix-quadlet-stacks
 #   2. For each repo directory (nix-system-config, hm-modules, nix-system-modules, nix-quadlet-stacks):
 #      - statix check --config ./statix.toml .
-#      - nix flake check --all-systems --show-trace -L
+#      - nix flake check --all-systems -L
 #
 
 set -euo pipefail
 
+# ANSI color codes
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+NC='\033[0m'
+
 PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
 DIRS=(nix-system-config hm-modules nix-system-modules nix-quadlet-stacks)
 
-echo "=== Running deadnix across repositories ==="
-(cd "$PLATFORM_DIR" && deadnix "${DIRS[@]}")
-
 FAILED=0
+
+echo "=== Running deadnix across repositories ==="
+if ! (cd "$PLATFORM_DIR" && deadnix "${DIRS[@]}"); then
+  echo -e "${RED}[deadnix] check failed.${NC}" >&2
+  FAILED=1
+fi
+
 for d in "${DIRS[@]}"; do
   echo ""
   echo "=========================================="
   echo " Checking: $d"
   echo "=========================================="
-  (
-    cd "$PLATFORM_DIR/$d" || exit 1
-    echo "--- [statix] ---"
-    statix check --config ./statix.toml . || FAILED=1
-    echo "--- [flake check] ---"
-    nix flake check --all-systems --show-trace -L || FAILED=1
-  )
+  echo "--- [statix] ---"
+  if ! (cd "$PLATFORM_DIR/$d" && statix check --config ./statix.toml .); then
+    echo -e "${RED}[statix] failed for $d${NC}" >&2
+    FAILED=1
+  fi
+  echo "--- [flake check] ---"
+  if ! (cd "$PLATFORM_DIR/$d" && nix flake check --all-systems -L); then
+    echo -e "${RED}[flake check] failed for $d${NC}" >&2
+    FAILED=1
+  fi
 done
 
 if [ "$FAILED" -ne 0 ]; then
   echo ""
-  echo "Error: One or more repository checks failed." >&2
+  echo -e "${RED}Error: One or more repository checks failed.${NC}" >&2
   exit 1
 fi
 
 echo ""
-echo "All repository checks passed successfully."
+echo -e "${GREEN}All repository checks passed successfully.${NC}"
