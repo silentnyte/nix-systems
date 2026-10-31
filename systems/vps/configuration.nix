@@ -12,13 +12,6 @@
     ./borgbackup.nix
   ];
 
-  # Enable unprivileged ports for use with containers
-  boot.kernel.sysctl = {
-    "net.ipv4.ip_unprivileged_port_start" = 0;
-    "net.ipv4.ip_forward" = 1;
-    "vm.overcommit_memory" = 1;
-  };
-
   zramSwap = {
     enable = true;
     memoryPercent = 40;
@@ -53,7 +46,7 @@
       enable = true;
       loginServer = "https://hs.${systemInfo.domain}";
       trusted = false;
-      allowedTCPPorts = [];
+      allowedTCPPorts = [22];
       allowedUDPPorts = [];
     };
   };

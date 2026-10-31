@@ -24,10 +24,8 @@
   # QEMU Guest Agent enables fsfreeze snapshots from Proxmox VE
   services.qemuGuest.enable = true;
 
-  # Enable unprivileged ports for use with containers
+  # Memory overcommit required for Redis/Valkey (Paperless task queue) background saving
   boot.kernel.sysctl = {
-    "net.ipv4.ip_unprivileged_port_start" = 0;
-    "net.ipv4.ip_forward" = 1;
     "vm.overcommit_memory" = 1;
   };
 
@@ -53,10 +51,7 @@
       enable = true;
       loginServer = "https://hs.${systemInfo.domain}";
       trusted = false;
-      allowedTCPPorts = [
-        80
-        443
-      ];
+      allowedTCPPorts = [443];
       allowedUDPPorts = [];
     };
   };
@@ -89,7 +84,6 @@
       allowedTCPPorts = [
         80
         443
-        2222
       ];
       allowedUDPPorts = [];
     };
