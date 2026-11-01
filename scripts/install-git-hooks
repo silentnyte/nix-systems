@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+#
+# Install the privacy pre-commit hook across all nix-platform repositories
+#
+
+set -euo pipefail
+
+# ANSI color codes
+GREEN='\033[0;32m'
+BLUE='\033[0;34m'
+NC='\033[0m'
+
+PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
+HOOK_SCRIPT="${PLATFORM_DIR}/nix-system-config/scripts/git-pre-commit-privacy"
+REPOS=(
+  "."
+  "nix-system-config"
+  "hm-modules"
+  "nix-system-modules"
+  "nix-quadlet-stacks"
+  "nix-private"
+)
+
+echo -e "${BLUE}=== Installing git pre-commit privacy hooks ===${NC}"
+
+for r in "${REPOS[@]}"; do
+  REPO_PATH="${PLATFORM_DIR}/${r}"
+  if [ -d "${REPO_PATH}/.git" ]; then
+    HOOK_DIR="${REPO_PATH}/.git/hooks"
+    mkdir -p "$HOOK_DIR"
+    ln -sf "$HOOK_SCRIPT" "${HOOK_DIR}/pre-commit"
+    # Clean up any local .gitleaks.toml symlinks since hook references the central one
+    if [ "$r" != "." ] && [ -L "${REPO_PATH}/.gitleaks.toml" ]; then
+      rm -f "${REPO_PATH}/.gitleaks.toml"
+    fi
+    echo -e "✓ Installed pre-commit hook in: ${r}"
+  fi
+done
+
+echo ""
+echo -e "${GREEN}All git privacy pre-commit hooks installed successfully.${NC}"
