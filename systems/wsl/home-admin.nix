@@ -1,5 +1,6 @@
 {
   pkgs,
+  lib,
   systemInfo,
   systemsConfig,
   unstable,
@@ -27,6 +28,11 @@
     SOPS_CONFIG = "${systemInfo.persistStorageDir}/nix-platform/nix-private/secrets/.sops.yaml";
     SOPS_AGE_KEY_FILE = "${systemInfo.persistStorageDir}/nix-platform/nix-private/secrets/keys.txt";
   };
+
+  # Automatically ensure git hooks and central configurations are installed
+  home.activation.installGitHooks = lib.hm.dag.entryAfter ["writeBoundary"] ''
+    $DRY_RUN_CMD ${systemInfo.persistStorageDir}/nix-platform/nix-system-config/scripts/install-git-hooks
+  '';
 
   programs.ssh = {
     enable = true;
@@ -106,6 +112,7 @@
 
     # Flake update & check
     nfu = "nix flake update --flake path:$NH_FLAKE nix-system-modules hm-modules nix-quadlet-stacks nix-private";
+    nsf = "sync-flakes";
     nfc = "nix flake check --all-systems --keep-going --override-input nix-private path:$NH_PRIVATE";
 
     # Code quality and documentation
@@ -122,8 +129,6 @@
   home.packages = with pkgs; [
     # Core tools
     nix
-    home-manager
-    git
     nixos-anywhere
 
     # Troubleshooting
@@ -137,6 +142,7 @@
     # Formatting and linting
     alejandra
     deadnix
+    gitleaks
     unstable.statix
 
     # Build and debugging
