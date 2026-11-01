@@ -32,17 +32,6 @@ lib: pkgs: {
     in
       f [] attrList;
 
-    # Enable a list of modules by setting { enable = true; }
-    enableModules = moduleNames:
-      moduleNames
-      |> (builtins.map (m: {
-        name = m;
-        value = {
-          enable = true;
-        };
-      }))
-      |> builtins.listToAttrs;
-
     # Flatten a nested attribute set into a single level with delimited keys
     flattenAttrs = prefix: delim: attrs:
       attrs

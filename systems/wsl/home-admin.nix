@@ -11,9 +11,10 @@
   ];
 
   # CONFIG: Enable Home-Manager Modules
-  hmModules = lib.myLib.enableModules [
-    "hmGit" # defaults to hmUser
-  ];
+  hmModules = {
+    hmGit.enable = true; # defaults to hmUser
+    hmVscodeServer.enable = true;
+  };
 
   home.sessionPath = [
     "${systemInfo.persistStorageDir}/nix-platform/nix-system-config/scripts"

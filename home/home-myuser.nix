@@ -1,8 +1,8 @@
-{lib, ...}: {
+{...}: {
   # CONFIG: Enable Home-Manager Modules
-  hmModules = lib.myLib.enableModules [
-    "hmGit" # defaults to hmUser
-    "hmNeoVim"
-    "hmShells"
-  ];
+  hmModules = {
+    hmGit.enable = true; # defaults to hmUser
+    hmNeoVim.enable = true;
+    hmShells.enable = true;
+  };
 }

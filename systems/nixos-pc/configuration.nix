@@ -12,16 +12,16 @@
   ];
 
   # CONFIG: Enable NixOS System Modules
-  nsModules = lib.myLib.enableModules [
+  nsModules = {
+    nsBtrbkSnapshots.enable = true;
+    nsNodeExporter.enable = true;
+    nsPersistence.enable = true;
     # For rootless Podman to map multiple UIDs and GIDs inside a container (which is required by
     # Grafana to handle plugins, and by Jellyfin for its abc user initialization),
     # it relies on nsPodman and the setuid helper binary newuidmap (and newgidmap) on the host system
-    "nsBtrbkSnapshots"
-    "nsNodeExporter"
-    "nsPersistence"
-    "nsPodman"
-    "nsVscodeServer"
-  ];
+    nsPodman.enable = true;
+    nsVscodeServer.enable = true;
+  };
 
   # Networking configuration
   networking = {

@@ -11,11 +11,9 @@
   ];
 
   # CONFIG: Enable NixOS System Modules
-  nsModules = lib.mkMerge [
-    (lib.myLib.enableModules [
-      "nsDockerRootless"
-    ])
-  ];
+  nsModules = {
+    nsDockerRootless.enable = true;
+  };
 
   # Networking configuration
   networking = {
