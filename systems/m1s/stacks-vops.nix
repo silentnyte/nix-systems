@@ -54,7 +54,7 @@ in {
 
     alloy = {
       enable = true;
-      openobserveToken = config.sops.secrets."openobserve/admin_password_base64".path;
+      # openobserveToken = config.sops.secrets."openobserve/token".path;
     };
 
     authelia = {
