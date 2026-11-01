@@ -19,6 +19,11 @@ PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
 LEAF_DIRS=(hm-modules nix-system-modules nix-quadlet-stacks)
 HUB_DIR="nix-system-config"
 
+# Ensure pre-commit hooks are installed across all repos
+if [ -x "$PLATFORM_DIR/nix-system-config/scripts/install-git-hooks" ]; then
+  "$PLATFORM_DIR/nix-system-config/scripts/install-git-hooks"
+fi
+
 echo -e "${BLUE}=== Synchronizing leaf flake locks ===${NC}"
 for d in "${LEAF_DIRS[@]}"; do
   echo ""
