@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+#
+# Synchronize flake inputs across leaf repositories and update the hub lockfile.
+#
+# Usage:
+#   sync-flakes
+#
+
+set -euo pipefail
+
+# ANSI color codes
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+BLUE='\033[0;34m'
+YELLOW='\033[0;33m'
+NC='\033[0m'
+
+PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
+LEAF_DIRS=(hm-modules nix-system-modules nix-quadlet-stacks)
+HUB_DIR="nix-system-config"
+
+echo -e "${BLUE}=== Synchronizing leaf flake locks ===${NC}"
+for d in "${LEAF_DIRS[@]}"; do
+  echo ""
+  echo "--- Updating flake lock in: $d ---"
+  if [ -d "$PLATFORM_DIR/$d/.git" ]; then
+    if [ -n "$(git -C "$PLATFORM_DIR/$d" status --porcelain)" ]; then
+      echo -e "${YELLOW}Warning: Working tree in $d has uncommitted changes.${NC}"
+    fi
+  fi
+  (cd "$PLATFORM_DIR/$d" && nix flake update)
+done
+
+echo ""
+echo -e "${BLUE}=== Updating hub flake lock (nix-system-config) ===${NC}"
+(cd "$PLATFORM_DIR/$HUB_DIR" && nix flake update "${LEAF_DIRS[@]}")
+
+echo ""
+echo -e "${GREEN}All flake locks synchronized successfully.${NC}"
+
