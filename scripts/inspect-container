@@ -9,7 +9,7 @@
 #   1. Remote/Live Inspection:
 #      Queries running rootless Podman/Docker containers on local or remote hosts via SSH.
 #      Outputs container UID, host process mapping (podman top), mount ownership,
-#      runtime Docker/Podman health check status and command, and wget/curl availability.
+#      s6-overlay detection, runtime Docker/Podman health check status and command, and wget/curl availability.
 #
 #   2. Host Filesystem Audit (--audit-dirs):
 #      Scans stack storage directories for files not owned by 1000:100.
@@ -36,6 +36,7 @@ RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 BLUE='\033[0;34m'
+CYAN='\033[0;36m'
 BOLD='\033[1m'
 NC='\033[0m' # No Color
 
@@ -135,17 +136,45 @@ lint_quadlets() {
     fi
   done
 
-  # 3. Check for LinuxServer.io containers mistakenly using keep-id
+  # 3. Check for S6-overlay containers mistakenly using keep-id
   for c in $container_files; do
     local c_name
     c_name=$(basename "$c" .container)
     local image
     image=$(grep -E "^Image=" "$c" | head -n1 | cut -d'=' -f2- || true)
 
+    local is_s6=0
     if [[ "$image" =~ (lscr\.io|linuxserver) ]]; then
+      is_s6=1
+    elif [ -n "$image" ] && command -v podman >/dev/null 2>&1 && podman image exists "$image" 2>/dev/null; then
+      local ep
+      ep=$(podman image inspect "$image" --format '{{json .Config.Entrypoint}}' 2>/dev/null || true)
+      if [[ "$ep" =~ /init ]] || podman image inspect "$image" --format '{{json .Config.Env}}' 2>/dev/null | grep -q 'S6_'; then
+        is_s6=1
+      fi
+    fi
+
+    if [ "$is_s6" -eq 1 ]; then
+      local has_keep_id=0
       if grep -qE "^Userns=keep-id" "$c" 2>/dev/null; then
-        echo -e "${RED}[FAIL]${NC} LSIO S6-overlay container '${c_name}' has 'Userns=keep-id':"
+        has_keep_id=1
+      fi
+
+      # Also check parent pod
+      local pod_ref
+      pod_ref=$(grep -E "^Pod=" "$c" 2>/dev/null | head -n1 | cut -d'=' -f2- || true)
+      if [ -n "$pod_ref" ]; then
+        local pod_path
+        pod_path=$(find "$target_dir" -type f -name "${pod_ref}" -o -name "${pod_ref}.pod" | head -n1 || true)
+        if [ -n "$pod_path" ] && grep -qE "^Userns=keep-id" "$pod_path" 2>/dev/null; then
+          has_keep_id=1
+        fi
+      fi
+
+      if [ "$has_keep_id" -eq 1 ]; then
+        echo -e "${RED}[FAIL]${NC} S6-overlay container '${c_name}' has 'Userns=keep-id':"
         echo -e "       File: $c"
+        echo -e "       Image: $image"
         echo -e "       Note: S6-overlay requires container UID 0 to start as root (host 1000) to drop privileges to PUID/PGID."
         ((errors++))
       fi
@@ -347,12 +376,12 @@ inspect_local_containers() {
   if [ "$format" = "md" ]; then
     echo "## Node: \`${node}\`"
     echo ""
-    echo "| Container | Pod | Userns | Health | Wget | Curl | Py | Node | Inside (UID:GID) | Host User |"
-    echo "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
+    echo "| Container | Pod | Userns | Health | S6 | Wget | Curl | Py | Node | Inside (UID:GID) | Host User |"
+    echo "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
   else
     echo "================================================================================================================================="
-    printf "%-22s %-14s %-16s %-10s %-5s %-5s %-4s %-5s %-18s %-16s\n" \
-      "CONTAINER" "POD" "USERNS" "HEALTH" "WGET" "CURL" "PY" "NODE" "INSIDE (UID:GID)" "HOST USER (huser)"
+    printf "%-22s %-14s %-16s %-10s %-4s %-5s %-5s %-4s %-5s %-18s %-16s\n" \
+      "CONTAINER" "POD" "USERNS" "HEALTH" "S6" "WGET" "CURL" "PY" "NODE" "INSIDE (UID:GID)" "HOST USER (huser)"
     echo "================================================================================================================================="
   fi
 
@@ -462,7 +491,16 @@ inspect_local_containers() {
       fi
     fi
 
-    # 4. Check for wget, curl, python, and node availability inside the container
+    # 4. Check for S6-overlay, wget, curl, python, and node availability inside the container
+    local has_s6="no"
+    if $cli top "$c" comm 2>/dev/null | grep -qE '(s6-svscan|s6-supervise|s6-linux-init)'; then
+      has_s6="yes"
+    elif $cli exec "$c" sh -c 'test -d /run/s6 || test -d /run/service || test -d /etc/s6-overlay || test -d /package/admin/s6-overlay || command -v s6-svscan >/dev/null 2>&1' 2>/dev/null; then
+      has_s6="yes"
+    elif [[ "$img_ref" =~ (lscr\.io|linuxserver) ]]; then
+      has_s6="yes"
+    fi
+
     local has_wget has_curl has_python has_node
     has_wget=$($cli exec "$c" sh -c 'command -v wget >/dev/null 2>&1 && echo yes || echo no' 2>/dev/null || echo "n/a")
     has_curl=$($cli exec "$c" sh -c 'command -v curl >/dev/null 2>&1 && echo yes || echo no' 2>/dev/null || echo "n/a")
@@ -474,9 +512,12 @@ inspect_local_containers() {
       [ "$health_status" = "healthy" ] && md_health="**healthy**"
       [ "$health_status" = "unhealthy" ] && md_health="**\`unhealthy\`**"
 
-      echo "| \`${name}\` | ${pod} | \`${userns_display}\` | ${md_health} | ${has_wget} | ${has_curl} | ${has_python} | ${has_node} | ${inside_desc} | ${host_user} |"
+      echo "| \`${name}\` | ${pod} | \`${userns_display}\` | ${md_health} | ${has_s6} | ${has_wget} | ${has_curl} | ${has_python} | ${has_node} | ${inside_desc} | ${host_user} |"
 
       local c_details=""
+      if [ "$has_s6" = "yes" ]; then
+        c_details+=$'\n'"- **S6-Overlay**: \`yes\` (Requires rootless default mode; do not use keep-id)"
+      fi
       if [ "$health_cmd" != "none" ]; then
         c_details+=$'\n'"- **Runtime Healthcheck**: \`${health_cmd}\` (status: \`${health_status}\`${health_interval:+, interval: \`${health_interval}\`}${health_retries:+, retries: \`${health_retries}\`})"
       fi
@@ -521,6 +562,13 @@ inspect_local_containers() {
         starting)  health_color="$YELLOW" ;;
       esac
 
+      local s6_color="$NC"
+      case "$has_s6" in
+        yes) s6_color="$CYAN" ;;
+        no)  s6_color="$NC" ;;
+        *)   s6_color="$YELLOW" ;;
+      esac
+
       local wget_color="$NC"
       case "$has_wget" in
         yes) wget_color="$GREEN" ;;
@@ -551,6 +599,7 @@ inspect_local_containers() {
 
       printf "%-22s %-14s %-16s " "$name" "$pod" "$userns_display"
       pad_colored "$health_status" 10 "$health_color"
+      pad_colored "$has_s6" 4 "$s6_color"
       pad_colored "$has_wget" 5 "$wget_color"
       pad_colored "$has_curl" 5 "$curl_color"
       pad_colored "$has_python" 4 "$py_color"

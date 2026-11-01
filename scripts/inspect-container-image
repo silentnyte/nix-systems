@@ -7,7 +7,7 @@
 #
 # Probes:
 #   - Image Metadata: Config.User, ExposedPorts, Entrypoint, Cmd, and Dockerfile HEALTHCHECK
-#   - Tooling in container: wget, curl, python3, node, and shell (bash/sh/none)
+#   - Tooling in container: s6-overlay, wget, curl, python3, node, and shell (bash/sh/none)
 #   - Runtime UID:GID: effective user/group resolution inside an ephemeral container
 #
 # Can run locally or remotely on cluster nodes via SSH.
@@ -200,16 +200,16 @@ generate_report() {
     echo ""
     echo "*Generated on $timestamp via \`$CLI\` on \`$target_desc\`*"
     echo ""
-    echo "| Image | Config User | Inside (UID:GID) | Shell | Wget | Curl | Py | Node | Ports | Dockerfile HEALTHCHECK |"
-    echo "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
+    echo "| Image | Config User | Inside (UID:GID) | Shell | S6 | Wget | Curl | Py | Node | Ports | Dockerfile HEALTHCHECK |"
+    echo "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
   else
-    echo "================================================================================================================================="
+    echo "==================================================================================================================================="
     echo " Container Image Tooling & Capability Report"
     echo " Host: $target_desc | Engine: $CLI | Date: $timestamp"
-    echo "================================================================================================================================="
-    printf "%-32s %-12s %-12s %-6s %-5s %-5s %-4s %-5s %-14s %-22s\n" \
-      "IMAGE" "USER" "INSIDE" "SHELL" "WGET" "CURL" "PY" "NODE" "PORTS" "DOCKERFILE HEALTHCHECK"
-    echo "================================================================================================================================="
+    echo "==================================================================================================================================="
+    printf "%-32s %-12s %-12s %-6s %-4s %-5s %-5s %-4s %-5s %-14s %-22s\n" \
+      "IMAGE" "USER" "INSIDE" "SHELL" "S6" "WGET" "CURL" "PY" "NODE" "PORTS" "DOCKERFILE HEALTHCHECK"
+    echo "==================================================================================================================================="
   fi
 
   local md_details=""
@@ -226,10 +226,10 @@ generate_report() {
 
     if [ -z "$inspect_json" ] || [ "$inspect_json" = "[]" ]; then
       if [ "$OUTPUT_FORMAT" = "md" ]; then
-        echo "| \`$img\` | *error* | *inspect failed* | - | - | - | - | - | - | - |"
+        echo "| \`$img\` | *error* | *inspect failed* | - | - | - | - | - | - | - | - |"
       else
-        printf "%-32s %-12s %-12s %-6s %-5s %-5s %-4s %-5s %-14s %-22s\n" \
-          "${img:0:31}" "ERR" "ERR" "-" "-" "-" "-" "-" "-" "inspect failed"
+        printf "%-32s %-12s %-12s %-6s %-4s %-5s %-5s %-4s %-5s %-14s %-22s\n" \
+          "${img:0:31}" "ERR" "ERR" "-" "-" "-" "-" "-" "-" "-" "inspect failed"
       fi
       continue
     fi
@@ -306,6 +306,7 @@ generate_report() {
     probe_output=$(run_cmd "$CLI run --rm --entrypoint \"\" \"$img\" sh -c '
       echo \"UID=\$(id -u 2>/dev/null || echo n/a)\"
       echo \"GID=\$(id -g 2>/dev/null || echo n/a)\"
+      echo \"S6=\$(if [ -d /etc/s6-overlay ] || [ -d /package/admin/s6-overlay ] || [ -d /run/s6 ] || [ -d /run/service ] || [ -d /etc/services.d ] || command -v s6-svscan >/dev/null 2>&1; then echo yes; else echo no; fi)\"
       echo \"WGET=\$(command -v wget >/dev/null 2>&1 && echo yes || echo no)\"
       echo \"CURL=\$(command -v curl >/dev/null 2>&1 && echo yes || echo no)\"
       echo \"PY=\$(command -v python3 >/dev/null 2>&1 && echo yes || { command -v python >/dev/null 2>&1 && echo yes || echo no; })\"
@@ -313,13 +314,14 @@ generate_report() {
       echo \"SHELL=\$(command -v bash >/dev/null 2>&1 && echo bash || echo sh)\"
     ' 2>/dev/null" || true)
 
-    local inside_uid="n/a" inside_gid="n/a" has_wget="no" has_curl="no" has_py="no" has_node="no" has_shell="none"
+    local inside_uid="n/a" inside_gid="n/a" has_s6="no" has_wget="no" has_curl="no" has_py="no" has_node="no" has_shell="none"
 
     if [ -n "$probe_output" ]; then
       while IFS='=' read -r k v; do
         case "$k" in
           UID) inside_uid="$v" ;;
           GID) inside_gid="$v" ;;
+          S6) has_s6="$v" ;;
           WGET) has_wget="$v" ;;
           CURL) has_curl="$v" ;;
           PY) has_py="$v" ;;
@@ -347,6 +349,15 @@ generate_report() {
       has_shell="none"
     fi
 
+    # Fallback S6 check from image metadata/entrypoint
+    if [ "$has_s6" != "yes" ]; then
+      if [[ "$entrypoint" == *"/init"* ]] || echo "$inspect_json" | grep -qE '"(S6_[A-Z0-9_]+|s6-overlay)"'; then
+        has_s6="yes"
+      elif [[ "$img" =~ (lscr\.io|linuxserver) ]]; then
+        has_s6="yes"
+      fi
+    fi
+
     local inside_id="${inside_uid}:${inside_gid}"
     [ "$inside_id" = "n/a:n/a" ] && inside_id="n/a"
 
@@ -370,9 +381,14 @@ generate_report() {
     fi
 
     if [ "$OUTPUT_FORMAT" = "md" ]; then
-      echo "| \`$img\` | \`$cfg_user\` | \`$inside_id\` | \`$has_shell\` | $has_wget | $has_curl | $has_py | $has_node | \`$exposed_ports\` | \`$short_health\` |"
+      echo "| \`$img\` | \`$cfg_user\` | \`$inside_id\` | \`$has_shell\` | $has_s6 | $has_wget | $has_curl | $has_py | $has_node | \`$exposed_ports\` | \`$short_health\` |"
 
       # Append details
+      local s6_md_notice=""
+      if [ "$has_s6" = "yes" ]; then
+        s6_md_notice="- ⚠️ **S6-Overlay Detected**: Container must start as root (UID 0) to initialize s6 and drop privileges to PUID/PGID. Do not set \`Userns=keep-id\` or non-root \`User=\` in Quadlet."
+      fi
+
       local hc_md_block="- **Dockerfile Default HEALTHCHECK**: \`none\`"
       if [ "$has_healthcheck" != "none" ]; then
         hc_md_block=$(cat <<EOF
@@ -393,17 +409,24 @@ EOF
 - **Exposed Ports**: \`$exposed_ports\`
 - **Shell Available**: \`$has_shell\`
 - **Tooling**:
+  - \`s6-overlay\`: $has_s6
   - \`wget\`: $has_wget
   - \`curl\`: $has_curl
   - \`python3\`: $has_py
   - \`node\`: $has_node
-${hc_md_block}
+${s6_md_notice:+$s6_md_notice$'\n'}${hc_md_block}
 </details>
 EOF
 )"
     else
-      printf "%-32s %-12s %-12s %-6s %-5s %-5s %-4s %-5s %-14s %-22s\n" \
-        "$short_img" "$cfg_user" "$inside_id" "$has_shell" "$has_wget" "$has_curl" "$has_py" "$has_node" "$short_ports" "$short_health"
+      printf "%-32s %-12s %-12s %-6s %-4s %-5s %-5s %-4s %-5s %-14s %-22s\n" \
+        "$short_img" "$cfg_user" "$inside_id" "$has_shell" "$has_s6" "$has_wget" "$has_curl" "$has_py" "$has_node" "$short_ports" "$short_health"
+
+      if [ "$has_s6" = "yes" ]; then
+        if [ "$VERBOSE" = true ]; then
+          echo -e "   ${CYAN}↳ S6-Overlay:${NC} detected (requires rootless default mode; do not use keep-id)"
+        fi
+      fi
 
       if [ "$has_healthcheck" != "none" ]; then
         if [ "$VERBOSE" = true ]; then
