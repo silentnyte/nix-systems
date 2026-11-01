@@ -46,6 +46,7 @@
       enable = true;
       loginServer = "https://hs.${systemInfo.domain}";
       trusted = false;
+      extraUpFlags = ["--advertise-tags=tag:edge"];
       allowedTCPPorts = [22];
       allowedUDPPorts = [];
     };

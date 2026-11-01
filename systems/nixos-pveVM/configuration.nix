@@ -51,6 +51,7 @@
       enable = true;
       loginServer = "https://hs.${systemInfo.domain}";
       trusted = false;
+      extraUpFlags = ["--advertise-tags=tag:server,tag:backup-target,tag:monitoring"];
       allowedTCPPorts = [443];
       allowedUDPPorts = [];
     };
