@@ -138,6 +138,7 @@
     sops
     ssh-to-age
     age
+    openssl
 
     # Formatting and linting
     alejandra
