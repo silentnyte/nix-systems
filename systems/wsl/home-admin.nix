@@ -24,6 +24,7 @@
     NH_FLAKE = "${systemInfo.persistStorageDir}/nix-platform/nix-system-config";
     NH_PRIVATE = "${systemInfo.persistStorageDir}/nix-platform/nix-private";
     PLATFORM_DIR = "${systemInfo.persistStorageDir}/nix-platform";
+    SOPS_CONFIG = "${systemInfo.persistStorageDir}/nix-platform/nix-private/secrets/.sops.yaml";
     SOPS_AGE_KEY_FILE = "${systemInfo.persistStorageDir}/nix-platform/nix-private/secrets/keys.txt";
   };
 

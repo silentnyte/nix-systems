@@ -31,9 +31,9 @@
 
   # CONFIG: Sops Secret Files
   modules.sops.sopsFiles = [
-    "secrets-apps.yaml"
-    "secrets-observe.yaml"
-    "secrets-test.yaml"
+    "apps-vops/apps-apps.yaml"
+    "apps-vops/apps-observe.yaml"
+    "apps-vops/apps-test.yaml"
   ];
 
   # CONFIG: Enable NixOS System Modules

@@ -9,32 +9,36 @@ with lib; let
   cfg = config.modules.sops;
 
   secretsDir = "${inputs.nix-private}/secrets";
-  systemSecretsFile = "${secretsDir}/systems/secrets-${systemInfo.systemName}.yaml";
+  commonAppsFile = "${secretsDir}/apps-vops/apps-common.yaml";
+  rootSecretsFile = "${secretsDir}/systems-root/system-${systemInfo.systemName}.yaml";
+  vopsHostSecretsFile = "${secretsDir}/apps-vops/apps-${systemInfo.systemName}.yaml";
 
   sopsFiles =
-    ["${secretsDir}/secrets-common.yaml"]
-    ++ map (f: "${secretsDir}/${f}") cfg.sopsFiles
-    ++ optional (builtins.pathExists systemSecretsFile) systemSecretsFile;
+    optional (pathExists commonAppsFile) commonAppsFile
+    ++ optional (pathExists rootSecretsFile) rootSecretsFile
+    ++ optional (pathExists vopsHostSecretsFile) vopsHostSecretsFile
+    ++ map (f: "${secretsDir}/${f}") cfg.sopsFiles;
 
-  # Read encrypted secrets from a sops YAML file, flatten nested keys (e.g. "a/b/c"),
-  # and register each key with default group-read permissions for rootless Podman.
-  /*
-   Flatten and extract all nested keys, e.g
-  a:
-    b:
-      c: 1
-  d: 2
-  => ["a/b/c", "d"]
-  */
-  getSecretCfg = sopsFile:
+  # Determine ownership dynamically based on directory location:
+  # - files under systems-root/ belong strictly to root (0400 root:root)
+  # - files under apps-vops/ belong to the container user vops (0400 vops:users)
+  getSecretCfg = sopsFile: let
+    isSystem = hasPrefix "${secretsDir}/systems-root/" sopsFile;
+  in
     removeAttrs (myLib.readYAML sopsFile) ["sops"]
     |> myLib.flattenAttrs "" "/"
     |> map (k:
       nameValuePair k {
         inherit sopsFile;
-        owner = mkDefault config.users.users.admin.name;
-        group = mkDefault config.users.users.admin.group;
-        mode = mkDefault "0440";
+        owner =
+          if isSystem
+          then "root"
+          else "vops";
+        group =
+          if isSystem
+          then "root"
+          else "users";
+        mode = "0400";
       })
     |> listToAttrs;
 in {
@@ -52,20 +56,20 @@ in {
     sopsFiles = mkOption {
       type = types.listOf types.str;
       default = [];
-      description = "Additional sops YAML filenames under nix-private/secrets to decrypt on this host.";
+      description = "Additional sops YAML file paths relative to nix-private/secrets to decrypt on this host.";
     };
   };
 
   config = mkIf cfg.enable {
     sops = {
-      defaultSopsFile = "${secretsDir}/secrets-common.yaml";
+      defaultSopsFile = mkIf (pathExists commonAppsFile) (mkDefault commonAppsFile);
       defaultSopsFormat = "yaml";
       age = {
         keyFile = null;
         sshKeyPaths = ["/etc/ssh/ssh_host_ed25519_key"];
       };
       gnupg.sshKeyPaths = [];
-      secrets = mergeAttrsList (map getSecretCfg sopsFiles);
+      secrets = foldl recursiveUpdate {} (map getSecretCfg sopsFiles);
     };
   };
 }
