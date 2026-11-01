@@ -191,4 +191,10 @@ in {
       secretEnv = config.sops.secrets."test/secret_env".path;
     };
   };
+
+  virtualisation.quadlet.containers.traefik = {
+    stack-files = [
+      "${config.sops.templates."traefik-edge-proxy-validation.yml".path}:${config.hmStacks.common.stacksConfigDir}/traefik/conf.d/15-proxy-validation.yml:0400"
+    ];
+  };
 }

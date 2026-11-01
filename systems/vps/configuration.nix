@@ -172,4 +172,21 @@
       "auth.${systemInfo.domain}"
     ];
   };
+
+  # Sops Templates for Container Configuration Files (decrypted by root at system level)
+  sops.templates = {
+    "traefik-edge-proxy-auth.yml" = {
+      content = ''
+        http:
+          middlewares:
+            edge-proxy-auth:
+              headers:
+                customRequestHeaders:
+                  X-Proxy-Signature: "${config.sops.placeholder."traefik/edge_proxy_signature"}"
+      '';
+      owner = "vops";
+      group = "users";
+      mode = "0440";
+    };
+  };
 }

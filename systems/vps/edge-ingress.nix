@@ -2,8 +2,18 @@
 # Declarative Edge Ingress routing for remote cluster services on VPS.
 # Edit the 'mode' attribute ("public", "private", or "blocked") for each service.
 # Re-running scripts/gen-edge-ingress will preserve your customized modes.
-{systemsConfig ? {}, ...}: {
+{
+  config,
+  systemsConfig ? {},
+  ...
+}: {
   hmStacks.traefik.edgeIngress = {
+    proxyAuth = {
+      enable = true;
+      headerName = "X-Proxy-Signature";
+      secret = config.sops.templates."traefik-edge-proxy-auth.yml".path;
+    };
+
     nodeAddresses = {
       m1s = systemsConfig.m1s.tsIP;
       nixos-pveVM = systemsConfig.nixos-pveVM.tsIP;
@@ -54,11 +64,13 @@
       loki = {
         mode = "private";
         node = "nixos-pveVM";
+        extraRule = "PathPrefix(`/loki/api/v1/push`) || Path(`/ready`)";
       };
 
       prometheus = {
         mode = "private";
         node = "nixos-pveVM";
+        extraRule = "PathPrefix(`/api/v1/write`) || Path(`/ready`) || Path(`/-/healthy`)";
       };
 
       # --------------------------------------------------------------------------
