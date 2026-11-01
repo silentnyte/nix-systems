@@ -37,6 +37,7 @@
       # url = "github:silentnyte/hm-modules";
       url = "path:/persist/storage/nix-platform/hm-modules";
       inputs.nixpkgs.follows = "nixpkgs";
+      inputs.nixpkgs-unstable.follows = "nixpkgs-unstable";
       inputs.home-manager.follows = "home-manager";
       inputs.quadlet-nix.follows = "quadlet-nix";
     };
