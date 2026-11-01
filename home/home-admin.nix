@@ -4,6 +4,5 @@ _: {
     hmTidy.enable = true;
     hmNeoVim.enable = true;
     hmShells.enable = true;
-    hmVscodeServer.enable = true;
   };
 }
