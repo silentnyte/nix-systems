@@ -60,10 +60,17 @@
 
   # CONFIG: Sops Secret Files
   modules.sops.sopsFiles = [
-    "apps-vops/apps-auth.yaml"
     "apps-vops/apps-apps.yaml"
-    "apps-vops/apps-observe.yaml"
+    "apps-vops/apps-auth.yaml"
     "apps-vops/apps-passwords.yaml"
+
+    "apps-vops/oidc-apps.yaml"
+    "apps-vops/oidc-auth.yaml"
+    "apps-vops/oidc-edge.yaml"
+    "apps-vops/oidc-observe.yaml"
+
+    "apps-vops/oidc-m1s.yaml"
+    "apps-vops/oidc-nixos-pveVM.yaml"
   ];
 
   # CONFIG: Enable NixOS System Modules

@@ -32,7 +32,9 @@
   # CONFIG: Sops Secret Files
   modules.sops.sopsFiles = [
     "apps-vops/apps-apps.yaml"
+    "apps-vops/oidc-apps.yaml"
     "apps-vops/apps-observe.yaml"
+    "apps-vops/oidc-observe.yaml"
     "apps-vops/apps-test.yaml"
   ];
 

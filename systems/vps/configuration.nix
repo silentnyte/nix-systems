@@ -21,6 +21,7 @@
   # CONFIG: Sops Secret Files
   modules.sops.sopsFiles = [
     "apps-vops/apps-edge.yaml"
+    "apps-vops/oidc-edge.yaml"
   ];
 
   # CONFIG: Enable NixOS System Modules
