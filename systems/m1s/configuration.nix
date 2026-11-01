@@ -36,6 +36,10 @@
   hardware.deviceTree.enable = true;
   hardware.deviceTree.name = "rockchip/rk3566-odroid-m1s.dtb";
 
+  # Disable unneeded hardware daemons on headless server (ROI-20 / SEC-12)
+  hardware.bluetooth.enable = false;
+  services.pulseaudio.enable = false;
+
   # Disable standard EFI bootloaders to avoid conflicts
   boot.loader.grub.enable = lib.mkForce false;
   boot.loader.systemd-boot.enable = lib.mkForce false;
