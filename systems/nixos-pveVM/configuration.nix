@@ -85,8 +85,16 @@
     firewall = {
       enable = true;
       allowedTCPPorts = [
+        21 # Paperless FTP
         80
         443
+      ];
+      allowedTCPPortRanges = [
+        # Paperless FTP passive mode
+        {
+          from = 40000;
+          to = 40009;
+        }
       ];
       allowedUDPPorts = [];
     };
