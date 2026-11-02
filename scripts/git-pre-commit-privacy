@@ -6,10 +6,18 @@
 
 set -euo pipefail
 
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[0;33m'
-NC='\033[0m'
+# Only use ANSI colors when stderr is connected to a terminal
+if [ -t 2 ]; then
+  RED='\033[0;31m'
+  GREEN='\033[0;32m'
+  YELLOW='\033[0;33m'
+  NC='\033[0m'
+else
+  RED=''
+  GREEN=''
+  YELLOW=''
+  NC=''
+fi
 
 REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 REPO_NAME="$(basename "$REPO_ROOT")"
@@ -77,14 +85,19 @@ done
 
 # Run gitleaks if installed
 if command -v gitleaks >/dev/null 2>&1; then
-  echo "Running gitleaks on staged files..."
   GITLEAKS_CONFIG="${PLATFORM_DIR:-/persist/storage/nix-platform}/.gitleaks.toml"
-  GITLEAKS_ARGS=(protect --staged --verbose --redact)
+  GITLEAKS_ARGS=(protect --staged --verbose --redact --no-banner)
+  if [ ! -t 2 ]; then
+    GITLEAKS_ARGS+=(--no-color)
+  fi
   if [ -f "$GITLEAKS_CONFIG" ]; then
     GITLEAKS_ARGS+=(--config "$GITLEAKS_CONFIG")
   fi
-  if ! gitleaks "${GITLEAKS_ARGS[@]}"; then
+
+  # Capture output so clean scans don't clutter the commit failure output
+  if ! GITLEAKS_OUT=$(gitleaks "${GITLEAKS_ARGS[@]}" 2>&1); then
     echo -e "${RED}[GITLEAKS ERROR] Potential secret leak detected by gitleaks!${NC}" >&2
+    echo "$GITLEAKS_OUT" >&2
     FAILED=1
   fi
 fi
