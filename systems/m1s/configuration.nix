@@ -257,23 +257,6 @@
   # Only host-specific overrides are set here.
   # users.users
 
-  # FIXME(garbage-collection): Enable automatic garbage collection
-  # Optional: Enable automatic garbage collection
-  # nix.gc = {
-  #   automatic = true;
-  #   dates = "weekly";
-  #   options = "--delete-older-than 30d";
-  # };
-
-  # nix.settings.auto-optimise-store = true;
-
-  # FIXME(auto-upgrade): Enable automatic system upgrades
-  # Optional: Enable automatic system upgrades
-  # system.autoUpgrade = {
-  #   enable = true;
-  #   allowReboot = false;
-  # };
-
   # Disable man-db index cache generation to avoid `mandb: whatis parse for ... failed`
   # warnings and significantly speed up system rebuilds on ARM (ODROID-M1S).
   documentation.man.cache.enable = false;

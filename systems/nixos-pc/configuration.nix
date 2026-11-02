@@ -89,19 +89,4 @@
   # Base user attributes are generated from systems/system-users.nix via systems/users-module.nix.
   # No host-specific overrides needed for this host.
   # users.users
-
-  # FIXME(garbage-collection): Enable automatic garbage collection
-  # nix.gc = {
-  #   automatic = true;
-  #   dates = "weekly";
-  #   options = "--delete-older-than 30d";
-  # };
-
-  # nix.settings.auto-optimise-store = true;
-
-  # FIXME(auto-upgrade): Enable automatic system upgrades
-  # system.autoUpgrade = {
-  #   enable = true;
-  #   allowReboot = false;
-  # };
 }
