@@ -109,7 +109,7 @@
   # Fallback DNS to avoid deadlocks when blocky is down/restarting
   services.resolved = {
     enable = true;
-    fallbackDns = [
+    settings.Resolve.FallbackDNS = [
       "9.9.9.9"
       "149.112.112.112"
       "2620:fe::fe"
@@ -276,5 +276,5 @@
 
   # Disable man-db index cache generation to avoid `mandb: whatis parse for ... failed`
   # warnings and significantly speed up system rebuilds on ARM (ODROID-M1S).
-  documentation.man.generateCaches = false;
+  documentation.man.cache.enable = false;
 }

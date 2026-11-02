@@ -37,7 +37,7 @@
   programs.ssh = {
     enable = true;
     enableDefaultConfig = false;
-    matchBlocks = {
+    settings = {
       # Admin access (for sudo, system maintenance)
       m1s = {
         host = "m1s";
