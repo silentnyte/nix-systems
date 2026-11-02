@@ -38,7 +38,16 @@ done
 
 echo ""
 echo -e "${BLUE}=== Updating hub flake lock (nix-system-config) ===${NC}"
-(cd "$PLATFORM_DIR/$HUB_DIR" && nix flake update "${LEAF_DIRS[@]}")
+HUB_INPUTS=("${LEAF_DIRS[@]}")
+if [ -d "$PLATFORM_DIR/nix-private" ]; then
+  if [ -d "$PLATFORM_DIR/nix-private/.git" ]; then
+    if [ -n "$(git -C "$PLATFORM_DIR/nix-private" status --porcelain 2>/dev/null)" ]; then
+      echo -e "${YELLOW}Warning: Working tree in nix-private has uncommitted changes.${NC}"
+    fi
+  fi
+  HUB_INPUTS+=(nix-private)
+fi
+(cd "$PLATFORM_DIR/$HUB_DIR" && nix flake update "${HUB_INPUTS[@]}")
 
 echo ""
 echo -e "${GREEN}All flake locks synchronized successfully.${NC}"
