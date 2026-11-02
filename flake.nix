@@ -2,11 +2,11 @@
   description = "NixOS and Home Manager configurations with support for rootless Podman via quadlet-nix";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
     nixpkgs-unstable.url = "github:nixos/nixpkgs/nixos-unstable";
 
     sops-nix = {
-      # sops-nix updated its go.mod to require Go >= 1.26.0, but Nixpkgs is currently providing Go 1.25.10
+      # FIXME(sops): sops-nix updated its go.mod to require Go >= 1.26.0, but Nixpkgs is currently providing Go 1.25.10
       url = "github:Mic92/sops-nix/13616fff713a9f94055c66f15687ebdc17a335df";
       inputs.nixpkgs.follows = "nixpkgs";
     };
@@ -23,7 +23,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     home-manager = {
-      url = "github:nix-community/home-manager/release-25.11";
+      url = "github:nix-community/home-manager/release-26.05";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nix-quadlet-stacks = {
@@ -71,7 +71,6 @@
       "i686-linux"
       "x86_64-linux"
       "aarch64-darwin"
-      "x86_64-darwin"
     ];
 
     # Canonical user registry - single source of truth for user identity metadata

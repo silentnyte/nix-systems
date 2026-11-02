@@ -6,7 +6,7 @@
 }:
 with lib; {
   # Common system configuration
-  system.stateVersion = mkDefault "25.11";
+  system.stateVersion = mkDefault "26.05";
 
   # <https://en.wikipedia.org/wiki/List_of_tz_database_time_zones>
   time.timeZone = mkDefault "America/New_York";

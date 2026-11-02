@@ -134,23 +134,6 @@
   # Only host-specific overrides are set here.
   # users.users
 
-  # FIXME(garbage-collection): Enable automatic garbage collection
-  # Optional: Enable automatic garbage collection
-  # nix.gc = {
-  #   automatic = true;
-  #   dates = "weekly";
-  #   options = "--delete-older-than 30d";
-  # };
-
-  # nix.settings.auto-optimise-store = true;
-
-  # FIXME(auto-upgrade): Enable automatic system upgrades
-  # Optional: Enable automatic system upgrades
-  # system.autoUpgrade = {
-  #   enable = true;
-  #   allowReboot = false;
-  # };
-
   # Force Podman's rootless networking (pasta) to use the physical interface (ens18)
   # instead of host-level WireGuard (wg0), which lacks a default internet gateway.
   # Also explicitly add --map-host-loopback to work around podman/podman#28718:

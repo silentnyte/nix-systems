@@ -136,22 +136,6 @@
   # Only host-specific overrides are set here.
   # users.users
 
-  # FIXME(garbage-collection): Enable automatic garbage collection
-  # Optional: Enable automatic garbage collection
-  # nix.gc = {
-  #   automatic = true;
-  #   dates = "weekly";
-  #   options = "--delete-older-than 30d";
-  # };
-
-  # nix.settings.auto-optimise-store = true;
-
-  # FIXME(auto-upgrade): Enable automatic system upgrades
-  # Optional: Enable automatic system upgrades
-  # system.autoUpgrade = {
-  #   enable = true;
-  #   allowReboot = false;
-  # };
   # Sops Templates for Container Environment Files (decrypted by root at system level)
   sops.templates = {
     "alertmanager-ntfy-auth.yml" = {
