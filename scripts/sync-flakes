@@ -3,7 +3,19 @@
 # Synchronize flake inputs across leaf repositories and update the hub lockfile.
 #
 # Usage:
-#   sync-flakes
+#   sync-flakes [OPTIONS]
+#
+# Options:
+#   -l, --local    Local sync (default): update hub lock for leaf repositories
+#                  without querying GitHub for upstream updates in leaf flakes.
+#   -f, --full     Full sync: update upstream flake dependencies from GitHub
+#                  in all leaf repositories before updating the hub lock.
+#   -h, --help     Show this help message.
+#
+# Examples:
+#   sync-flakes          Local sync without hitting GitHub (default)
+#   sync-flakes -l       Explicit local sync
+#   sync-flakes -f       Full sync (fetches upstream updates from GitHub)
 #
 
 set -euo pipefail
@@ -15,6 +27,54 @@ BLUE='\033[0;34m'
 YELLOW='\033[0;33m'
 NC='\033[0m'
 
+show_help() {
+  cat <<EOF
+Usage: sync-flakes [OPTIONS]
+
+Synchronize flake inputs across leaf repositories and update the hub lockfile.
+By default, performs a local sync without querying GitHub for upstream updates.
+
+Options:
+  -l, --local    Local sync (default): update hub lock for leaf repositories
+                 without querying GitHub for upstream updates in leaf flakes.
+  -f, --full     Full sync: update upstream flake dependencies from GitHub
+                 in all leaf repositories before updating the hub lock.
+  -h, --help     Show this help message.
+
+Environment overrides:
+  PLATFORM_DIR   Base directory of nix-platform (default: /persist/storage/nix-platform)
+
+Examples:
+  sync-flakes          Local sync without hitting GitHub (default)
+  sync-flakes -l       Explicit local sync
+  sync-flakes -f       Full sync (fetches upstream updates from GitHub)
+  sync-flakes --full   Full sync (long option)
+EOF
+}
+
+MODE="local"
+
+for arg in "$@"; do
+  case "$arg" in
+    -l|--local)
+      MODE="local"
+      ;;
+    -f|--full)
+      MODE="full"
+      ;;
+    -h|--help)
+      show_help
+      exit 0
+      ;;
+    *)
+      echo -e "${RED}Unknown argument: $arg${NC}" >&2
+      echo ""
+      show_help
+      exit 1
+      ;;
+  esac
+done
+
 PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
 LEAF_DIRS=(hm-modules nix-system-modules nix-quadlet-stacks)
 HUB_DIR="nix-system-config"
@@ -24,17 +84,30 @@ if [ -x "$PLATFORM_DIR/nix-system-config/scripts/install-git-hooks" ]; then
   "$PLATFORM_DIR/nix-system-config/scripts/install-git-hooks"
 fi
 
-echo -e "${BLUE}=== Synchronizing leaf flake locks ===${NC}"
-for d in "${LEAF_DIRS[@]}"; do
+if [ "$MODE" = "full" ]; then
   echo ""
-  echo "--- Updating flake lock in: $d ---"
-  if [ -d "$PLATFORM_DIR/$d/.git" ]; then
-    if [ -n "$(git -C "$PLATFORM_DIR/$d" status --porcelain)" ]; then
-      echo -e "${YELLOW}Warning: Working tree in $d has uncommitted changes.${NC}"
+  echo -e "${BLUE}=== Synchronizing leaf flake locks (full sync: updating from GitHub) ===${NC}"
+  for d in "${LEAF_DIRS[@]}"; do
+    echo ""
+    echo "--- Updating flake lock in: $d ---"
+    if [ -d "$PLATFORM_DIR/$d/.git" ]; then
+      if [ -n "$(git -C "$PLATFORM_DIR/$d" status --porcelain)" ]; then
+        echo -e "${YELLOW}Warning: Working tree in $d has uncommitted changes.${NC}"
+      fi
     fi
-  fi
-  (cd "$PLATFORM_DIR/$d" && nix flake update)
-done
+    (cd "$PLATFORM_DIR/$d" && nix flake update)
+  done
+else
+  echo ""
+  echo -e "${BLUE}=== Checking leaf repositories (local sync) ===${NC}"
+  for d in "${LEAF_DIRS[@]}"; do
+    if [ -d "$PLATFORM_DIR/$d/.git" ]; then
+      if [ -n "$(git -C "$PLATFORM_DIR/$d" status --porcelain)" ]; then
+        echo -e "${YELLOW}Warning: Working tree in $d has uncommitted changes.${NC}"
+      fi
+    fi
+  done
+fi
 
 echo ""
 echo -e "${BLUE}=== Updating hub flake lock (nix-system-config) ===${NC}"
@@ -47,8 +120,8 @@ if [ -d "$PLATFORM_DIR/nix-private" ]; then
   fi
   HUB_INPUTS+=(nix-private)
 fi
+
 (cd "$PLATFORM_DIR/$HUB_DIR" && nix flake update "${HUB_INPUTS[@]}")
 
 echo ""
 echo -e "${GREEN}All flake locks synchronized successfully.${NC}"
-
