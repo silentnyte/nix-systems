@@ -95,6 +95,10 @@ in {
       agentPassword = config.sops.secrets."crowdsec/agent_password".path;
     };
 
+    esphome = {
+      enable = true;
+    };
+
     forgejo = {
       enable = true;
       sshPort = "2222";
@@ -171,6 +175,18 @@ in {
       };
     };
 
+    matter-server = {
+      enable = true;
+    };
+
+    mosquitto = {
+      enable = true;
+    };
+
+    node-red = {
+      enable = true;
+    };
+
     ntfy = {
       enable = true;
       ntfyAdminToken = config.sops.secrets."ntfy/ntfy_admin_token".path;
@@ -190,6 +206,17 @@ in {
     traefik = {
       enable = true;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
+      internalAllowedRanges = [
+        "127.0.0.1/32"
+        "::1/128"
+        "172.16.0.0/12"
+        "${systemInfo.containerSubnet}.0/24"
+        "${systemInfo.ipv4Prefix}.10.0/24"
+        "${systemInfo.ulaPrefix}:10::/64" # Internal LAN ULA IPv6
+        "${systemInfo.wgSubnet}.0/24" # Wireguard
+        "${systemInfo.ulaPrefix}:100::/64" # Wireguard ULA IPv6
+        "${systemInfo.iotSubnet}.0/24" # <-- Allow IoT VLAN
+      ];
       extraDynamicConfig = lib.recursiveUpdate (import "${inputs.nix-private}/systems/m1s/extraDynamicConfig.nix" {inherit lib systemInfo;}) {
         http = {
           routers = {
@@ -203,12 +230,29 @@ in {
               tls = {};
               middlewares = ["private-chain@file"];
             };
+            matter-server = {
+              rule = "Host(`matter.${systemInfo.domain}`)";
+              service = "matter-server";
+              entryPoints = [
+                "websecure"
+                "websecure-internal"
+              ];
+              tls = {};
+              middlewares = ["private-chain@file"];
+            };
           };
           services = {
             homeassistant = {
               loadBalancer = {
                 servers = [
                   {url = "http://host.containers.internal:8123";}
+                ];
+              };
+            };
+            matter-server = {
+              loadBalancer = {
+                servers = [
+                  {url = "http://host.containers.internal:5580";}
                 ];
               };
             };
@@ -226,6 +270,14 @@ in {
         clientSecret = config.sops.secrets."vaultwarden/oidc_client_secret".path;
         clientSecretHash = config.sops.secrets."vaultwarden/oidc_client_secret_hash".path;
       };
+    };
+
+    zigbee2mqtt = {
+      enable = true;
+    };
+
+    zwave-js-ui = {
+      enable = true;
     };
   };
 
@@ -247,5 +299,30 @@ in {
       subdomain = "hass";
       internalHost = "host.containers.internal";
     };
+  };
+
+  virtualisation.quadlet.containers.matter-server = {
+    traefik-ext.enable = false;
+    # `lib.mkForce` is intentionally required here:
+    # - `stack-defaults.nix` uses `mkBefore` (priority 100) on `networks` and `addHosts` so extension modules
+    #   (`socket-proxy-ext`) concatenate lists rather than overwriting `traefik-proxy`.
+    # - Because Podman prohibits mixing `"host"` networking or `publishPorts` with bridge networks,
+    #   host-networked containers must use `mkForce` to replace the default list instead of merging.
+    containerConfig = {
+      networks = lib.mkForce ["host"];
+      publishPorts = lib.mkForce [];
+    };
+    meta = {
+      internalHost = "host.containers.internal";
+    };
+  };
+
+  virtualisation.quadlet.containers.blocky.containerConfig = {
+    publishPorts = lib.mkForce [
+      "${systemInfo.hostIP}:53:53/udp"
+      "${systemInfo.hostIP}:53:53/tcp"
+      "${systemInfo.iotIP}:53:53/udp"
+      "${systemInfo.iotIP}:53:53/tcp"
+    ];
   };
 }
