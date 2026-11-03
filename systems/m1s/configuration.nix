@@ -193,6 +193,7 @@
       netdevConfig = {
         Kind = "vlan";
         Name = "iot";
+        MACAddress = systemInfo.iotMACAddress;
       };
       vlanConfig.Id = 30;
     };
@@ -223,20 +224,25 @@
     # Tagged IoT VLAN
     networks."30-iot" = {
       matchConfig.Name = "iot";
+      address = [
+        "${systemInfo.iotIP}/24"
+      ];
       networkConfig = {
-        DHCP = "ipv4";
-        IPv6AcceptRA = true;
+        # DHCP Settings
+        # DHCP = "ipv4";
+        # IPv6AcceptRA = true;
         LinkLocalAddressing = "ipv6";
       };
-      dhcpV4Config = {
-        UseGateway = false; # Prevent asymmetric default routing
-        UseRoutes = false;
-        UseDNS = false; # Do not use IoT DNS server
-      };
-      ipv6AcceptRAConfig = {
-        UseGateway = false; # Prevent IoT from becoming the default IPv6 gateway
-        UseDNS = false;
-      };
+      # DHCP Settings
+      # dhcpV4Config = {
+      #   UseGateway = false; # Prevent asymmetric default routing
+      #   UseRoutes = false;
+      #   UseDNS = false; # Do not use IoT DNS server
+      # };
+      # ipv6AcceptRAConfig = {
+      #   UseGateway = false; # Prevent IoT from becoming the default IPv6 gateway
+      #   UseDNS = false;
+      # };
       linkConfig.RequiredForOnline = "no";
     };
   };
