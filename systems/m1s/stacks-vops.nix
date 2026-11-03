@@ -221,7 +221,7 @@ in {
         http = {
           routers = {
             homeassistant = {
-              rule = "Host(`hass.${systemInfo.domain}`)";
+              rule = "Host(`ha.${systemInfo.domain}`)";
               service = "homeassistant";
               entryPoints = [
                 "websecure"
@@ -296,7 +296,6 @@ in {
       ];
     };
     meta = {
-      subdomain = "hass";
       internalHost = "host.containers.internal";
     };
   };
