@@ -158,6 +158,7 @@
           80
           443
           2222
+          8123 # Home Assistant Web UI
         ];
         allowedUDPPorts = [
           53
@@ -165,17 +166,19 @@
         ];
       };
       interfaces."iot" = {
-        allowedTCPPorts = [];
-        allowedUDPPorts = [
+        allowedTCPPorts = [
           53
           1883 # MQTT
+          6053 # ESPHome device discovery
+          8123 # Home Assistant Web UI
+          8883 # MQTT over TLS
+        ];
+        allowedUDPPorts = [
+          53
           1900 # SSDP / UPnP discovery
           5353 # mDNS (Matter, HomeKit, Google Cast, ESPHome device discovery)
           5540 # Matter commissioning & discovery
           5683 # CoAP (Matter, Thread, Zigbee)
-          6053 # ESPHome device discovery
-          8123 # Home Assistant Web UI
-          8883 # MQTT over TLS
         ];
       };
     };
