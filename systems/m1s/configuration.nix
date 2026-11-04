@@ -62,6 +62,7 @@
   modules.sops.sopsFiles = [
     "apps-vops/apps-apps.yaml"
     "apps-vops/apps-auth.yaml"
+    "apps-vops/apps-iot.yaml"
     "apps-vops/apps-passwords.yaml"
 
     "apps-vops/oidc-apps.yaml"
@@ -169,7 +170,7 @@
         allowedTCPPorts = [
           53
           1883 # MQTT
-          6053 # ESPHome device discovery
+          # 6053 # ESPHome device discovery
           8123 # Home Assistant Web UI
           8883 # MQTT over TLS
         ];
