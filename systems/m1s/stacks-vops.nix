@@ -97,6 +97,8 @@ in {
 
     esphome = {
       enable = true;
+      # secrets = config.sops.secrets."esphome/secrets".path;
+      adminPassword = config.sops.secrets."esphome/admin_password".path;
     };
 
     forgejo = {
@@ -177,14 +179,17 @@ in {
 
     matter-server = {
       enable = true;
+      primaryInterface = "iot";
     };
 
     mosquitto = {
       enable = true;
+      clientPasswords = config.sops.secrets."mosquitto/client_passwords".path;
     };
 
     node-red = {
       enable = true;
+      credentialSecret = config.sops.secrets."node-red/credential_secret".path;
     };
 
     ntfy = {
@@ -206,59 +211,7 @@ in {
     traefik = {
       enable = true;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
-      internalAllowedRanges = [
-        "127.0.0.1/32"
-        "::1/128"
-        "172.16.0.0/12"
-        "${systemInfo.containerSubnet}.0/24"
-        "${systemInfo.ipv4Prefix}.10.0/24"
-        "${systemInfo.ulaPrefix}:10::/64" # Internal LAN ULA IPv6
-        "${systemInfo.wgSubnet}.0/24" # Wireguard
-        "${systemInfo.ulaPrefix}:100::/64" # Wireguard ULA IPv6
-        "${systemInfo.iotSubnet}.0/24" # <-- Allow IoT VLAN
-      ];
-      extraDynamicConfig = lib.recursiveUpdate (import "${inputs.nix-private}/systems/m1s/extraDynamicConfig.nix" {inherit lib systemInfo;}) {
-        http = {
-          routers = {
-            homeassistant = {
-              rule = "Host(`ha.${systemInfo.domain}`)";
-              service = "homeassistant";
-              entryPoints = [
-                "websecure"
-                "websecure-internal"
-              ];
-              tls = {};
-              middlewares = ["private-chain@file"];
-            };
-            matter-server = {
-              rule = "Host(`matter.${systemInfo.domain}`)";
-              service = "matter-server";
-              entryPoints = [
-                "websecure"
-                "websecure-internal"
-              ];
-              tls = {};
-              middlewares = ["private-chain@file"];
-            };
-          };
-          services = {
-            homeassistant = {
-              loadBalancer = {
-                servers = [
-                  {url = "http://host.containers.internal:8123";}
-                ];
-              };
-            };
-            matter-server = {
-              loadBalancer = {
-                servers = [
-                  {url = "http://host.containers.internal:5580";}
-                ];
-              };
-            };
-          };
-        };
-      };
+      extraDynamicConfig = import "${inputs.nix-private}/systems/m1s/extraDynamicConfig.nix" {inherit lib systemInfo;};
       # extraDynamicConfig = outputs.nixosConfigurations.nixos-vps.config."home-manager".users.vops.hmStacks.traefik.dynamicConfigExport;
     };
 
@@ -274,54 +227,38 @@ in {
 
     zigbee2mqtt = {
       enable = true;
+      homeassistant = true;
+      # serial = {
+      #   port = "/dev/serial/by-id/usb-Silicon_Labs_Sonoff_Zigbee_3.0_USB_Dongle_Plus-if00-port0";
+      # };
+      # devices = [
+      #   "/dev/serial/by-id/usb-Silicon_Labs_Sonoff_Zigbee_3.0_USB_Dongle_Plus-if00-port0:/dev/serial/by-id/usb-Silicon_Labs_Sonoff_Zigbee_3.0_USB_Dongle_Plus-if00-port0"
+      # ];
+      networkKey = config.sops.secrets."zigbee2mqtt/network_key".path;
+      mqtt.password = config.sops.secrets."mosquitto/mqtt_user_password".path;
     };
 
     zwave-js-ui = {
       enable = true;
-    };
-  };
-
-  virtualisation.quadlet.containers.homeassistant = {
-    traefik-ext.enable = false;
-    # `lib.mkForce` is intentionally required here:
-    # - `stack-defaults.nix` uses `mkBefore` (priority 100) on `networks` and `addHosts` so extension modules
-    #   (`socket-proxy-ext`) concatenate lists rather than overwriting `traefik-proxy`.
-    # - Because Podman prohibits mixing `"host"` networking or `publishPorts` with bridge networks,
-    #   host-networked containers must use `mkForce` to replace the default list instead of merging.
-    containerConfig = {
-      networks = lib.mkForce ["host"];
-      publishPorts = lib.mkForce [];
-      addHosts = lib.mkForce [
-        "auth.${systemInfo.domain}:127.0.0.1"
+      wsPort = 3000;
+      serialPort = "/dev/serial/by-id/usb-0658_0200-if00";
+      devices = [
+        "/dev/serial/by-id/usb-0658_0200-if00:/dev/serial/by-id/usb-0658_0200-if00"
       ];
+      defaultPassword = config.sops.secrets."zwave-js-ui/default_password".path;
+      sessionSecret = config.sops.secrets."zwave-js-ui/session_secret".path;
+      securityKeys = {
+        s0Legacy = config.sops.secrets."zwave-js-ui/key_s0_legacy".path;
+        s2Authenticated = config.sops.secrets."zwave-js-ui/key_s2_authenticated".path;
+        s2AccessControl = config.sops.secrets."zwave-js-ui/key_s2_access_control".path;
+        s2Unauthenticated = config.sops.secrets."zwave-js-ui/key_s2_unauthenticated".path;
+        lrS2Authenticated = config.sops.secrets."zwave-js-ui/key_lr_s2_authenticated".path;
+        lrS2AccessControl = config.sops.secrets."zwave-js-ui/key_lr_s2_access_control".path;
+      };
+      mqtt.password = config.sops.secrets."mosquitto/mqtt_user_password".path;
+      settings = {
+        zwave.enableSoftReset = false;
+      };
     };
-    meta = {
-      internalHost = "host.containers.internal";
-    };
-  };
-
-  virtualisation.quadlet.containers.matter-server = {
-    traefik-ext.enable = false;
-    # `lib.mkForce` is intentionally required here:
-    # - `stack-defaults.nix` uses `mkBefore` (priority 100) on `networks` and `addHosts` so extension modules
-    #   (`socket-proxy-ext`) concatenate lists rather than overwriting `traefik-proxy`.
-    # - Because Podman prohibits mixing `"host"` networking or `publishPorts` with bridge networks,
-    #   host-networked containers must use `mkForce` to replace the default list instead of merging.
-    containerConfig = {
-      networks = lib.mkForce ["host"];
-      publishPorts = lib.mkForce [];
-    };
-    meta = {
-      internalHost = "host.containers.internal";
-    };
-  };
-
-  virtualisation.quadlet.containers.blocky.containerConfig = {
-    publishPorts = lib.mkForce [
-      "${systemInfo.hostIP}:53:53/udp"
-      "${systemInfo.hostIP}:53:53/tcp"
-      "${systemInfo.iotIP}:53:53/udp"
-      "${systemInfo.iotIP}:53:53/tcp"
-    ];
   };
 }
