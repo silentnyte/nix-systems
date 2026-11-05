@@ -255,7 +255,10 @@ in {
         lrS2Authenticated = config.sops.secrets."zwave-js-ui/key_lr_s2_authenticated".path;
         lrS2AccessControl = config.sops.secrets."zwave-js-ui/key_lr_s2_access_control".path;
       };
-      mqtt.password = config.sops.secrets."mosquitto/mqtt_user_password".path;
+      # mqtt = {
+      #   enable = false;
+      #   password = config.sops.secrets."mosquitto/mqtt_user_password".path;
+      # };
       settings = {
         zwave.enableSoftReset = false;
       };
