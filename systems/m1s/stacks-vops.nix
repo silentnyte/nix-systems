@@ -76,7 +76,7 @@ in {
 
     blocky = {
       enable = true;
-      settingsFile.customDNS.mapping =
+      settings.customDNS.mapping =
         {
           "${systemInfo.domain}" = systemInfo.hostIP;
         }
