@@ -47,8 +47,8 @@
   # Enable generic extlinux.conf generation, which U-Boot supports natively
   boot.loader.generic-extlinux-compatible.enable = lib.mkDefault true;
 
-  # Memory overcommit required for Redis/Valkey (Authelia session cache) background saving
   boot.kernel.sysctl = {
+    # Memory overcommit required for Redis/Valkey (Authelia session cache) background saving
     "vm.overcommit_memory" = 1;
   };
 
@@ -171,15 +171,30 @@
           53
           1883 # MQTT
           # 6053 # ESPHome device discovery
+          8060 # Sofabaton
           8123 # Home Assistant Web UI
+          8200 # Sofabaton
           8883 # MQTT over TLS
         ];
+        # allowedTCPPortRanges = [
+        #   # Sofabaton
+        #   {
+        #     from = 8000;
+        #     to = 8003;
+        #   }
+        #   # Sofabaton
+        #   {
+        #     from = 8201;
+        #     to = 8231;
+        #   }
+        # ];
         allowedUDPPorts = [
           53
           1900 # SSDP / UPnP discovery
           5353 # mDNS (Matter, HomeKit, Google Cast, ESPHome device discovery)
           5540 # Matter commissioning & discovery
           5683 # CoAP (Matter, Thread, Zigbee)
+          8102 # Sofabaton
         ];
       };
     };
