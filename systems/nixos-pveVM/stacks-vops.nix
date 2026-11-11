@@ -77,6 +77,7 @@ in {
 
     esphome = {
       enable = true;
+      enableRemoteBuildServer = true;
       # secrets = config.sops.secrets."esphome/secrets".path;
       adminPassword = config.sops.secrets."esphome/admin_password".path;
     };
