@@ -75,6 +75,12 @@ in {
       };
     };
 
+    esphome = {
+      enable = true;
+      # secrets = config.sops.secrets."esphome/secrets".path;
+      adminPassword = config.sops.secrets."esphome/admin_password".path;
+    };
+
     gatus = {
       enable = true;
       ntfyAlertToken = config.sops.secrets."ntfy/ntfy_alert_token".path;
@@ -197,4 +203,6 @@ in {
       "${config.sops.templates."traefik-edge-proxy-validation.yml".path}:${config.hmStacks.common.stacksConfigDir}/traefik/conf.d/15-proxy-validation.yml:0400"
     ];
   };
+
+  virtualisation.quadlet.containers.esphome.meta.subdomain = "esphome-build";
 }
