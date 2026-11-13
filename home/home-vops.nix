@@ -9,7 +9,9 @@
     hmTidy.enable = true;
     hmNeoVim.enable = true;
     hmShells.enable = true;
-    hmQuadletNix.enable = true;
-    hmPodman.enable = true;
+    hmPodman = {
+      enable = true;
+      enableQuadlet = true;
+    };
   };
 }

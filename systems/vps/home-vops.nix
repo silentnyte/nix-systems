@@ -4,5 +4,5 @@
     ./stacks-vops.nix
   ];
 
-  hmModules.hmQuadletNix.storageDriver = "btrfs";
+  hmModules.hmPodman.storageDriver = "btrfs";
 }
