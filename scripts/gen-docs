@@ -1,38 +1,719 @@
-#!/usr/bin/env bash
-#
-# Generate or update README documentation for modules or stacks
-#
-# Usage:
-#   gen-docs <repo_type> [module_name ...]
-#   (Alias: gd)
-#
-# Supported repo types:
-#   stacks (quadlet-stacks), hm (hm-modules), ns (nix-system-modules)
-#
-# Examples:
-#   gen-docs stacks
-#   gen-docs hm
-#   gen-docs ns
-#   gen-docs stacks authelia
-#
-# Underlying command executed:
-#   python3 $PLATFORM_DIR/.agents/skills/nix-platform-documenter/scripts/generate_readmes.py "$@"
-#
+#!/usr/bin/env python3
+import os
+import sys
+import re
+import json
+import subprocess
 
-set -euo pipefail
+repo_map = {
+    "quadlet-stacks": {
+        "flake_dir": "/persist/storage/nix-platform/nix-quadlet-stacks",
+        "target_dir": "/persist/storage/nix-platform/nix-quadlet-stacks/quadlet-stacks",
+        "rel_dir": "quadlet-stacks",
+        "template_name": "template",
+        "ns": "hmStacks",
+        "var": "stack",
+        "config_file": "systems/<host>/stacks-vops.nix",
+        "common_options": {"enable", "imageVersion", "port", "adminUser", "grafanaDashboards", "openobserveDashboards"},
+        "has_oidc": True,
+        "nix_batch_desc_expr": '''
+          let
+            flake = builtins.getFlake "path:/persist/storage/nix-platform/nix-quadlet-stacks";
+            opts = flake.homeConfigurations.ci.options.hmStacks or {};
+          in
+            builtins.mapAttrs (_: m: let d = m.enable.description or ""; in if builtins.isAttrs d then (d.text or "") else d) (
+              flake.inputs.nixpkgs.lib.filterAttrs (_: m: builtins.isAttrs m && m ? enable) opts
+            )
+        ''',
+        "nix_expr": lambda item: f'''
+          let
+            flake = builtins.getFlake "path:/persist/storage/nix-platform/nix-quadlet-stacks";
+            pkgs = import flake.inputs.nixpkgs {{ system = "x86_64-linux"; }};
+            hasOpt = flake.homeConfigurations.ci.options.hmStacks ? {item};
+            opts = if hasOpt then flake.homeConfigurations.ci.options.hmStacks.{item} else {{}};
+            docs = if hasOpt then builtins.filter (o: !(o.internal or false)) (pkgs.lib.optionAttrSetToDocList opts) else [];
+          in
+            map (o: {{
+              name = o.name;
+              type = o.type or "unknown";
+              readOnly = o.readOnly or false;
+              visible = o.visible or true;
+              default = if o ? default && o.default ? text then o.default.text else "None";
+              description = if builtins.isAttrs (o.description or null) then (o.description.text or "") else (o.description or "");
+            }}) docs
+        '''
+    },
+    "hm-modules": {
+        "flake_dir": "/persist/storage/nix-platform/hm-modules",
+        "target_dir": "/persist/storage/nix-platform/hm-modules/modules",
+        "rel_dir": "modules",
+        "template_name": "hmTemplate",
+        "ns": "hmModules",
+        "var": "name",
+        "config_file": "systems/<host>/home-<user>.nix",
+        "common_options": {"enable"},
+        "has_oidc": False,
+        "nix_batch_desc_expr": '''
+          let
+            flake = builtins.getFlake "path:/persist/storage/nix-platform/hm-modules";
+            opts = flake.homeConfigurations.ci.options.hmModules or {};
+          in
+            builtins.mapAttrs (_: m: let d = m.enable.description or ""; in if builtins.isAttrs d then (d.text or "") else d) (
+              flake.inputs.nixpkgs.lib.filterAttrs (_: m: builtins.isAttrs m && m ? enable) opts
+            )
+        ''',
+        "nix_expr": lambda item: f'''
+          let
+            flake = builtins.getFlake "path:/persist/storage/nix-platform/hm-modules";
+            pkgs = import flake.inputs.nixpkgs {{ system = "x86_64-linux"; }};
+            hasOpt = flake.homeConfigurations.ci.options.hmModules ? {item};
+            opts = if hasOpt then flake.homeConfigurations.ci.options.hmModules.{item} else {{}};
+            docs = if hasOpt then builtins.filter (o: !(o.internal or false)) (pkgs.lib.optionAttrSetToDocList opts) else [];
+          in
+            map (o: {{
+              name = o.name;
+              type = o.type or "unknown";
+              readOnly = o.readOnly or false;
+              visible = o.visible or true;
+              default = if o ? default && o.default ? text then o.default.text else "None";
+              description = if builtins.isAttrs (o.description or null) then (o.description.text or "") else (o.description or "");
+            }}) docs
+        '''
+    },
+    "nix-system-modules": {
+        "flake_dir": "/persist/storage/nix-platform/nix-system-modules",
+        "target_dir": "/persist/storage/nix-platform/nix-system-modules/modules",
+        "rel_dir": "modules",
+        "template_name": "nsTemplate",
+        "ns": "nsModules",
+        "var": "name",
+        "config_file": "systems/<host>/configuration.nix",
+        "common_options": {"enable"},
+        "has_oidc": False,
+        "nix_batch_desc_expr": '''
+          let
+            flake = builtins.getFlake "path:/persist/storage/nix-platform/nix-system-modules";
+            opts = flake.nixosConfigurations.ci.options.nsModules or {};
+          in
+            builtins.mapAttrs (_: m: let d = m.enable.description or ""; in if builtins.isAttrs d then (d.text or "") else d) (
+              flake.inputs.nixpkgs.lib.filterAttrs (_: m: builtins.isAttrs m && m ? enable) opts
+            )
+        ''',
+        "nix_expr": lambda item: f'''
+          let
+            flake = builtins.getFlake "path:/persist/storage/nix-platform/nix-system-modules";
+            pkgs = flake.nixosConfigurations.ci.pkgs;
+            hasOpt = flake.nixosConfigurations.ci.options.nsModules ? {item};
+            opts = if hasOpt then flake.nixosConfigurations.ci.options.nsModules.{item} else {{}};
+            docs = if hasOpt then builtins.filter (o: !(o.internal or false)) (pkgs.lib.optionAttrSetToDocList opts) else [];
+          in
+            map (o: {{
+              name = o.name;
+              type = o.type or "unknown";
+              readOnly = o.readOnly or false;
+              visible = o.visible or true;
+              default = if o ? default && o.default ? text then o.default.text else "None";
+              description = if builtins.isAttrs (o.description or null) then (o.description.text or "") else (o.description or "");
+            }}) docs
+        '''
+    }
+}
 
-PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
-SCRIPT="$PLATFORM_DIR/.agents/skills/nix-platform-documenter/scripts/generate_readmes.py"
+alias_map = {
+    "stacks": "quadlet-stacks",
+    "hm": "hm-modules",
+    "ns": "nix-system-modules"
+}
 
-if [ $# -lt 1 ]; then
-  echo "Usage: gen-docs <repo_type> [module_name ...]"
-  echo "Supported repo types: stacks (quadlet-stacks), hm (hm-modules), ns (nix-system-modules)"
-  echo "Examples:"
-  echo "  gen-docs stacks"
-  echo "  gen-docs stacks authelia"
-  echo "  gen-docs hm"
-  echo "  gen-docs ns"
-  exit 1
-fi
+fallbacks = {
+    "wireguard": "https://www.wireguard.com/",
+    "test": "https://github.com/SEIAROTg/quadlet-nix"
+}
 
-exec python3 "$SCRIPT" "$@"
+def to_snake_case(name):
+    return re.sub(r'(?<!^)(?=[A-Z])', '_', name).lower()
+
+def clean_type(t):
+    t_clean = t.replace("\n", " ")
+    t_clean = re.sub(r'\s+', ' ', t_clean).strip()
+    t_clean = t_clean.replace("types.", "").replace("lib.types.", "")
+    if "submodule" in t_clean:
+        if "listOf" in t_clean or "list of" in t_clean:
+            return "listOf submodule"
+        elif "attrsOf" in t_clean or "attribute set of" in t_clean:
+            return "attrsOf submodule"
+        else:
+            return "submodule"
+    if "16 bit unsigned integer" in t_clean or "port" in t_clean:
+        return "port"
+    t_clean = t_clean.replace("attribute set of", "attrsOf")
+    t_clean = t_clean.replace("list of", "listOf")
+    t_clean = t_clean.replace("absolute path", "path")
+    t_clean = t_clean.replace("string", "str")
+    t_clean = t_clean.replace("boolean", "bool")
+    t_clean = t_clean.replace("|", "\\|")
+    return t_clean
+
+def clean_default(d, opt_name, item):
+    if "version" in opt_name.lower():
+        return "-"
+    if not d or d == "None":
+        return "None"
+    if opt_name == "dashboards":
+        return "*Discovered from enabled stacks*"
+    if "/nix/store" in d:
+        d = re.sub(fr'/nix/store/[a-z0-9]+-[^/\s]+/(?:quadlet-stacks|modules)/{item}/', './', d)
+        d = re.sub(r'/nix/store/[a-z0-9]+-[^/\s]+/(?:quadlet-stacks|modules)/([^/\s]+)/', r'<\1>/', d)
+        d = re.sub(r'/nix/store/[a-z0-9]+-([a-zA-Z0-9_.-]+)', r'<\1>', d)
+    return d
+
+def get_example_val(name, opt_type, default_val, item, parent_name=""):
+    is_secret_path = ('path' in opt_type) and not any(k in opt_type.lower() for k in ['ini', 'yaml', 'json', 'attrs', 'attribute set']) and not ('settings' in name.lower())
+    
+    if is_secret_path:
+        if name == "password" and "admin" in parent_name.lower():
+            snake = "admin_password"
+        elif name == "password" and "db" in parent_name.lower():
+            snake = "db_password"
+        else:
+            snake = to_snake_case(name)
+        return f'config.sops.secrets."{item}/{snake}".path'
+        
+    if "version" in name.lower():
+        return '"x.y.z"'
+        
+    if default_val not in ("None", "null", ""):
+        if (default_val.startswith('"') and default_val.endswith('"')) or \
+           (default_val.startswith("'") and default_val.endswith("'")) or \
+           default_val in ("true", "false") or \
+           default_val.isdigit():
+            return default_val
+            
+    if opt_type in ('boolean', 'bool'):
+        return "true"
+    elif 'enum' in opt_type:
+        enum_match = re.search(r'\[([^\]]+)\]', opt_type)
+        if enum_match:
+            vals = [v.strip().strip('"').strip("'") for v in enum_match.group(1).split()]
+            return f'"{vals[0]}"' if vals else '"value"'
+        return '"value"'
+    elif 'listOf' in opt_type or 'list of' in opt_type:
+        return "[ ]"
+    elif 'attrs' in opt_type or 'attribute' in opt_type or opt_type in ('unknown', 'yaml settings') or 'YAML' in opt_type or 'ini' in opt_type.lower() or 'settings' in name.lower():
+        return "{\n    # settings\n  }"
+    elif 'int' in opt_type or 'integer' in opt_type or 'port' in opt_type:
+        return "25" if ('int' in opt_type or 'integer' in opt_type) else "8080"
+    else:
+        return '"value"'
+
+def format_tree_example(tree, item, indent_level=1, parent_key=""):
+    indent = "  " * indent_level
+    lines = []
+    
+    for key, node in sorted(tree.items()):
+        display_key = '"entry-name"' if key in ("<name>", "*") else (f'"{key}"' if ("-" in key or " " in key) else key)
+        
+        if node["children"]:
+            lines.append(f"{indent}{display_key} = {{\n")
+            lines.append(format_tree_example(node["children"], item, indent_level + 1, parent_key=key))
+            lines.append(f"{indent}}};\n")
+        elif node["opt"]:
+            opt = node["opt"]
+            opt_type = opt.get("type", "")
+            default_val = opt.get("default", "")
+            if "version" in key.lower():
+                lines.append(f'{indent}{display_key} = "x.y.z"; # Replace with desired version tag\n')
+            else:
+                example_val = get_example_val(key, opt_type, default_val, item, parent_name=parent_key)
+                if "\n" in example_val:
+                    val_indented = example_val.replace("\n", "\n" + indent)
+                    lines.append(f"{indent}{display_key} = {val_indented};\n")
+                else:
+                    lines.append(f"{indent}{display_key} = {example_val};\n")
+            
+    return "".join(lines)
+
+def extract_header_comments(content):
+    lines = content.split("\n")
+    comment_lines = []
+    for line in lines:
+        if line.strip().startswith("#"):
+            comment_lines.append(line.strip())
+        elif line.strip() == "":
+            if comment_lines:
+                comment_lines.append("")
+        else:
+            break
+            
+    while comment_lines and comment_lines[-1] == "":
+        comment_lines.pop()
+        
+    doc_url = None
+    notes = []
+    additional_lines = []
+    
+    i = 0
+    while i < len(comment_lines):
+        line = comment_lines[i]
+        if not line:
+            additional_lines.append("")
+            i += 1
+            continue
+            
+        m = re.match(r"#\s*Stack docs:\s*<([^>]+)>", line, re.IGNORECASE)
+        if m:
+            doc_url = m.group(1)
+            i += 1
+            continue
+
+        # Check for explicit markdown callout like "# > [!NOTE]"
+        m_callout = re.match(r"#\s*(>\s*\[!(?:NOTE|WARNING|IMPORTANT|TIP|CAUTION)\].*)", line, re.IGNORECASE)
+        if m_callout:
+            callout_block = [m_callout.group(1)]
+            i += 1
+            while i < len(comment_lines) and re.match(r"#\s*>\s*", comment_lines[i]):
+                callout_block.append(re.sub(r"^#\s*", "", comment_lines[i]))
+                i += 1
+            notes.append("\n".join(callout_block))
+            continue
+
+        # Check for legacy "# NOTE: text"
+        m_note = re.match(r"#\s*NOTE:\s*(.*)", line, re.IGNORECASE)
+        if m_note:
+            notes.append(f"> [!NOTE]\n> {m_note.group(1).strip()}")
+            i += 1
+            continue
+
+        stripped = re.sub(r"^#\s?", "", line)
+        stripped_trim = stripped.strip()
+        # Filter out stray file path comments (e.g. hm-modules/modules/... or path/to/file.nix)
+        if re.match(r"^[\w\-./<>]+\.nix$", stripped_trim) or re.match(r"^(?:nix-system-modules|hm-modules|nix-quadlet-stacks)/", stripped_trim):
+            i += 1
+            continue
+
+        additional_lines.append(stripped)
+        i += 1
+            
+    cleaned_additional = []
+    prev_empty = False
+    for line in additional_lines:
+        if line.strip() == "":
+            if not prev_empty:
+                cleaned_additional.append("")
+                prev_empty = True
+        else:
+            cleaned_additional.append(line)
+            prev_empty = False
+            
+    while cleaned_additional and cleaned_additional[0].strip() == "":
+        cleaned_additional.pop(0)
+    while cleaned_additional and cleaned_additional[-1].strip() == "":
+        cleaned_additional.pop()
+        
+    additional_text = "\n".join(cleaned_additional).strip() if cleaned_additional else None
+    return doc_url, notes, additional_text
+
+def eval_batch_descriptions(repo_info):
+    cmd = ["nix", "eval", "--json", "--impure", "--expr", repo_info["nix_batch_desc_expr"]]
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=repo_info["flake_dir"],
+            capture_output=True,
+            text=True,
+            check=True
+        )
+        return json.loads(proc.stdout)
+    except subprocess.CalledProcessError as e:
+        print(f"Warning: Failed to evaluate batch descriptions: {e.stderr.strip()}", file=sys.stderr)
+        return {}
+
+def normalize_enable_desc(desc):
+    if not desc:
+        return ""
+    text = re.sub(r'\s+', ' ', desc).strip()
+    m = re.match(r"^Whether to enable\s+(.*?)\.?$", text, re.IGNORECASE)
+    if m:
+        extracted = m.group(1).strip()
+        return extracted if extracted.endswith(".") else f"{extracted}."
+    return text
+
+def update_root_readme(repo_key, repo_info):
+    root_readme = os.path.join(repo_info["flake_dir"], "README.md")
+    default_nix = os.path.join(repo_info["target_dir"], "default.nix")
+    if not os.path.exists(root_readme) or not os.path.exists(default_nix):
+        return
+
+    with open(root_readme, "r") as f:
+        readme_text = f.read()
+
+    begin_marker = "<!-- BEGIN:AUTO_LIST -->"
+    end_marker = "<!-- END:AUTO_LIST -->"
+    if begin_marker not in readme_text or end_marker not in readme_text:
+        return
+
+    with open(default_nix, "r") as f:
+        default_lines = f.readlines()
+
+    entries = []
+    for line in default_lines:
+        m = re.match(r'^\s*\./([A-Za-z0-9_-]+)\s*(?:#\s*(.*))?$', line)
+        if not m:
+            continue
+        item = m.group(1)
+        comment = (m.group(2) or "").strip()
+        item_dir = os.path.join(repo_info["target_dir"], item)
+        if not os.path.isdir(item_dir):
+            continue
+        entries.append((item, "unused" in comment.lower()))
+
+    batch_descs = eval_batch_descriptions(repo_info)
+    rel_dir = repo_info["rel_dir"]
+    ns = repo_info["ns"]
+    template_name = repo_info["template_name"]
+
+    active_rows = []
+    dormant_rows = []
+
+    for item, is_unused in entries:
+        item_default = os.path.join(repo_info["target_dir"], item, "default.nix")
+        display_name = item
+        desc = ""
+        if os.path.exists(item_default):
+            with open(item_default, "r") as f:
+                content = f.read()
+            meta_match = re.search(r"(?:stackMeta|nameMeta)\s*=\s*\{([^}]+)\}", content)
+            if meta_match:
+                meta_block = meta_match.group(1)
+                dn = re.search(r'displayName\s*=\s*"([^"]+)"', meta_block)
+                ds = re.search(r'description\s*=\s*"([^"]+)"', meta_block)
+                if dn:
+                    display_name = dn.group(1)
+                if ds:
+                    desc = ds.group(1)
+
+        if not desc:
+            desc = normalize_enable_desc(batch_descs.get(item, ""))
+        if not desc:
+            desc = f"{display_name} configuration."
+        desc = desc.strip()
+        if desc and desc[-1] not in ".!?":
+            desc += "."
+        desc = desc.replace("|", "\\|")
+
+        readme_link = f"{rel_dir}/{item}/README.md"
+        if is_unused:
+            dormant_rows.append((item.lower(), f"- [`{item}`]({readme_link}): {desc}"))
+        elif repo_key == "quadlet-stacks":
+            active_rows.append(((display_name.lower(), item.lower()), f"| **[{display_name}]({readme_link})** | `{item}` | {desc} |"))
+        else:
+            active_rows.append(((item.lower(), item.lower()), f"| **[{item}]({readme_link})** | `{ns}.{item}` | {desc} |"))
+
+    active_lines = [row for _, row in sorted(active_rows, key=lambda x: x[0])]
+
+    if repo_key == "quadlet-stacks":
+        dormant_rows.append((template_name.lower(), f"- [`{template_name}`]({rel_dir}/{template_name}/default.nix): Canonical starter template for authoring new stacks (validated in CI)."))
+        dormant_lines = [row for _, row in sorted(dormant_rows, key=lambda x: x[0])]
+        lines = [
+            "| Stack Name | Module Path | Purpose & Description |",
+            "| :--- | :--- | :--- |",
+            *active_lines,
+            "",
+            "### Dormant, Reference & Retired Stacks",
+            "",
+            *dormant_lines,
+        ]
+    else:
+        dormant_rows.append((template_name.lower(), f"- `{template_name}`: Canonical starter template for authoring new modules (validated in CI)."))
+        dormant_lines = [row for _, row in sorted(dormant_rows, key=lambda x: x[0])]
+        lines = [
+            "| Module | Namespace | Purpose & Scope |",
+            "| :--- | :--- | :--- |",
+            *active_lines,
+            "",
+            "### Dormant & Reference Modules",
+            "",
+            *dormant_lines,
+        ]
+
+    block = begin_marker + "\n" + "\n".join(lines) + "\n" + end_marker
+    updated = re.sub(
+        re.escape(begin_marker) + r".*?" + re.escape(end_marker),
+        lambda _: block,
+        readme_text,
+        flags=re.DOTALL,
+    )
+    with open(root_readme, "w") as f:
+        f.write(updated)
+    print(f"Updated root index in {root_readme}")
+
+def eval_module_options(repo_info, item):
+    expr = repo_info["nix_expr"](item)
+    cmd = ["nix", "eval", "--json", "--impure", "--expr", expr]
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=repo_info["flake_dir"],
+            capture_output=True,
+            text=True,
+            check=True
+        )
+        return json.loads(proc.stdout)
+    except subprocess.CalledProcessError as e:
+        print(f"Warning: Failed to evaluate options for {item}: {e.stderr.strip()}", file=sys.stderr)
+        return []
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: gen-docs <repo_type> [module_name ...]")
+        print("Supported repo types: quadlet-stacks (stacks), hm-modules (hm), nix-system-modules (ns)")
+        sys.exit(1)
+        
+    repo_arg = sys.argv[1].lower()
+    repo_key = alias_map.get(repo_arg, repo_arg)
+    
+    if repo_key not in repo_map:
+        print(f"Error: Unsupported repository type '{sys.argv[1]}'.", file=sys.stderr)
+        print("Supported repo types: quadlet-stacks (stacks), hm-modules (hm), nix-system-modules (ns)", file=sys.stderr)
+        sys.exit(1)
+        
+    repo_info = repo_map[repo_key]
+    target_dir = repo_info["target_dir"]
+    ns = repo_info["ns"]
+    common_options = repo_info["common_options"]
+    has_oidc_repo = repo_info["has_oidc"]
+    
+    if not os.path.exists(target_dir):
+        print(f"Error: Target directory '{target_dir}' does not exist.", file=sys.stderr)
+        sys.exit(1)
+        
+    target_modules = set()
+    for arg in sys.argv[2:]:
+        for m in arg.split(","):
+            m = m.strip()
+            if m:
+                target_modules.add(m)
+                
+    for item in sorted(os.listdir(target_dir)):
+        if target_modules and item not in target_modules:
+            continue
+            
+        item_path = os.path.join(target_dir, item)
+        if not os.path.isdir(item_path) or item in (repo_info["template_name"], "template", "hmTemplate", "nsTemplate", "default.nix"):
+            continue
+            
+        default_nix_path = os.path.join(item_path, "default.nix")
+        if not os.path.exists(default_nix_path):
+            continue
+            
+        with open(default_nix_path, "r") as f:
+            content = f.read()
+            
+        # Metadata parsing
+        metadata = {}
+        meta_match = re.search(r"(?:stackMeta|nameMeta)\s*=\s*\{([^}]+)\}", content)
+        if meta_match:
+            meta_block = meta_match.group(1)
+            for key in ["displayName", "group", "description"]:
+                val_match = re.search(fr'{key}\s*=\s*"([^"]+)"', meta_block)
+                if val_match:
+                    metadata[key] = val_match.group(1)
+                    
+        term = "stack" if repo_key == "quadlet-stacks" else "module"
+        term_cap = term.capitalize()
+        display_name = metadata.get("displayName", item)
+        description = metadata.get("description")
+        
+        doc_url, notes, additional_text = extract_header_comments(content)
+        if not doc_url:
+            doc_url = fallbacks.get(item)
+            
+        has_oidc = has_oidc_repo and os.path.exists(os.path.join(item_path, "oidc.nix"))
+        
+        # Evaluate options via Nix
+        doc_list = eval_module_options(repo_info, item)
+
+        if not description:
+            en_opt = next((o for o in doc_list if o["name"] == f"{ns}.{item}.enable"), None)
+            if en_opt and en_opt.get("description"):
+                en_desc = en_opt["description"].strip()
+                m = re.match(r"^Whether to enable\s+(.*?)\.?$", en_desc, re.IGNORECASE)
+                if m:
+                    extracted = m.group(1).strip()
+                    cleaned = extracted.lower().rstrip(".")
+                    clean_alpha = re.sub(r'[^a-z0-9]', '', cleaned)
+                    norm_item = re.sub(r'^(?:hm|ns)', '', item, flags=re.IGNORECASE).lower()
+                    norm_alpha = re.sub(r'[^a-z0-9]', '', norm_item)
+                    trivial_names = {
+                        re.sub(r'[^a-z0-9]', '', item.lower()),
+                        norm_alpha,
+                        f"nixos{norm_alpha}",
+                        f"{norm_alpha}module",
+                        f"{norm_alpha}stack",
+                    }
+                    is_trivial = (
+                        clean_alpha in trivial_names
+                        or cleaned in (
+                            "<short description of feature>",
+                            "<short description of system feature>",
+                        )
+                    )
+                    if not is_trivial:
+                        description = extracted if extracted.endswith(".") else f"{extracted}."
+        
+        prefix_to_strip = f"{ns}.{item}."
+        filtered_options = []
+        option_tree = {}
+        
+        for opt in doc_list:
+            raw_name = opt["name"]
+            if raw_name.startswith(prefix_to_strip):
+                opt_name = raw_name[len(prefix_to_strip):]
+            else:
+                opt_name = raw_name
+                
+            # Filter internal / submodule internal options
+            if "._module." in opt_name or opt_name.endswith("._module") or opt_name.startswith("_module."):
+                continue
+                
+            # Filter common root options
+            if opt_name in common_options:
+                continue
+                
+            # Filter options explicitly marked visible = false
+            if not opt.get("visible", True):
+                continue
+                
+            # Standard OIDC is documented in template and snippet
+            if has_oidc and (opt_name == "oidc" or opt_name.startswith("oidc.")):
+                continue
+                
+            opt_entry = {
+                "name": opt_name,
+                "type": opt.get("type") or "unknown",
+                "default": opt.get("default") or "None",
+                "description": opt.get("description") or "",
+                "readOnly": opt.get("readOnly", False),
+                "visible": opt.get("visible", True)
+            }
+            filtered_options.append(opt_entry)
+            
+            # Exclude from the example snippet:
+            # 1. readOnly options (cannot be configured in stacks-vops.nix / host configuration)
+            # 2. Administrative user records derived from system context (user, adminUser under adminProvisioning)
+            parts = opt_name.split(".")
+            is_admin_user_record = (parts[-1] in ("user", "adminUser")) and (len(parts) > 1 and "admin" in parts[-2].lower())
+            if opt.get("readOnly", False) or is_admin_user_record:
+                continue
+            
+            # Insert into option_tree for snippet generation
+            curr = option_tree
+            for p in parts[:-1]:
+                if p not in curr:
+                    curr[p] = {"opt": None, "children": {}}
+                curr = curr[p]["children"]
+            
+            last_part = parts[-1]
+            if last_part not in curr:
+                curr[last_part] = {"opt": opt_entry, "children": {}}
+            else:
+                curr[last_part]["opt"] = opt_entry
+            
+        # Port check
+        port_match = re.search(r"port\s*=\s*mkOption\s*\{[^}]+default\s*=\s*\"?([^\";]+)\"?;", content)
+        default_port = port_match.group(1) if port_match else None
+        
+        # Build Snippet
+        snippet = f"{ns}.{item} = {{\n"
+        snippet += "  enable = true;\n"
+        
+        if repo_key == "quadlet-stacks":
+            snippet += '  imageVersion = "x.y.z"; # Replace with desired version tag\n'
+            if default_port:
+                snippet += f'  port = "{default_port}";\n'
+                
+        snippet += format_tree_example(option_tree, item, indent_level=1)
+        
+        if has_oidc:
+            snippet += "  oidc = {\n"
+            snippet += "    enable = true;\n"
+            snippet += f'    clientSecret = config.sops.secrets."{item}/oidc_client_secret".path;\n'
+            snippet += f'    clientSecretHash = config.sops.secrets."{item}/oidc_client_secret_hash".path;\n'
+            snippet += "  };\n"
+            
+        snippet += "};"
+        
+        # Build Markdown
+        md = f"# {display_name} {term_cap}\n\n"
+        if description:
+            md += f"{description}\n\n"
+        
+        if notes:
+            for note in notes:
+                md += f"{note}\n\n"
+            
+        if doc_url:
+            md += f"**Official Documentation & Config Instructions**: <{doc_url}>\n\n"
+            
+        if additional_text:
+            md += "## Additional Instructions & Links\n\n"
+            md += f"{additional_text}\n\n"
+            
+        md += "## Example Configuration\n\n"
+        md += f"*File: `{repo_info['config_file']}`*\n\n"
+        md += "```nix\n"
+        md += f"{snippet}\n"
+        md += "```\n\n"
+        
+        if filtered_options:
+            md += "## Configuration Options\n\n"
+            if repo_key == "quadlet-stacks":
+                md += "> Common stack options (storage paths, proxy, metrics) are documented in [ARCHITECTURE.md](../../ARCHITECTURE.md#5-common-stack-options).\n\n"
+            md += "| Option | Type | Default | Description |\n"
+            md += "| :--- | :--- | :--- | :--- |\n"
+            
+            for opt in filtered_options:
+                cleaned_t = clean_type(opt.get("type") or "unknown")
+                raw_default = opt.get("default") or "None"
+                default_val = clean_default(raw_default, opt.get("name", ""), item)
+                default_clean = default_val.replace("\n", " ")
+                default_clean = re.sub(r'\s+', ' ', default_clean).strip().replace("|", "\\|").replace("`", "\\`")
+                if opt.get("readOnly", False):
+                    if default_clean and default_clean not in ("None", "-"):
+                        default_clean += " *(read-only)*"
+                    else:
+                        default_clean = "*(read-only)*"
+                        
+                default_display = default_clean if (default_clean.startswith("*") or default_clean == "-") else f"`{default_clean}`"
+                
+                desc_clean = (opt.get("description") or "").replace("\n", " ")
+                desc_clean = re.sub(r'\s+', ' ', desc_clean).strip()
+                desc_clean = desc_clean.replace("${stackMeta.displayName}", display_name)
+                desc_clean = desc_clean.replace("${nameMeta.displayName}", display_name)
+                desc_clean = desc_clean.replace("${stack}", item)
+                desc_clean = desc_clean.replace("${name}", item)
+                desc_clean = desc_clean.replace("|", "\\|")
+                desc_clean = desc_clean.replace("''", "'")
+                
+                md += f"| `{opt['name']}` | `{cleaned_t}` | {default_display} | {desc_clean} |\n"
+            md += "\n"
+        elif repo_key == "quadlet-stacks":
+            md += "## Configuration Options\n\n"
+            md += "> Common stack options (storage paths, proxy, metrics) are documented in [ARCHITECTURE.md](../../ARCHITECTURE.md#5-common-stack-options).\n\n"
+            
+        if has_oidc:
+            md += "## OIDC SSO Integration\n\n"
+            md += f"This {term} has built-in support for single sign-on (SSO) authentication using Authelia OIDC.\n"
+            md += f"Enable it in your host's configuration under `hmStacks.{item}.oidc.enable = true`.\n"
+            md += f"For options and group definitions, refer to the [ARCHITECTURE.md OIDC section](../../ARCHITECTURE.md#6-oidc-sso-integration).\n\n"
+            
+        readme_path = os.path.join(item_path, "README.md")
+        with open(readme_path, "w") as f:
+            f.write(md)
+            
+        print(f"Generated README for {item} at {readme_path}")
+
+    update_root_readme(repo_key, repo_info)
+
+if __name__ == "__main__":
+    main()
