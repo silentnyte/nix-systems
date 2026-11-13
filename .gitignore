@@ -19,3 +19,7 @@ keys.nix
 # Secrets & legacy paths
 *keys*.txt
 decrypted*
+
+# Python bytecode
+__pycache__/
+*.py[cod]

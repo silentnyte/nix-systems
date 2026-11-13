@@ -9,7 +9,7 @@ See the [nix-platform README](../README.md) for the overall multi-repository arc
 ## Repository Role & Dependencies
 
 - **Inputs**:
-  - `nixpkgs` (NixOS 25.11 and unstable channel).
+  - `nixpkgs` (NixOS 26.05 and unstable channel).
   - [nix-system-modules](../nix-system-modules/README.md) (host-level system services).
   - [hm-modules](../hm-modules/README.md) (user environments and shared CLI tools).
   - [nix-quadlet-stacks](../nix-quadlet-stacks/README.md) (rootless Podman container stacks).
@@ -90,7 +90,7 @@ Secret isolation follows the contract defined in [.agents/rules/sops-secrets.md]
      secretKey  = config.sops.secrets."forgejo/secret_key".path;
    };
    ```
-4. **Native Container Injection**: Stacks inject bound paths as native Podman secrets via `stack-secrets`. For implementation details, see [quadlet-stacks/template/README.md](../nix-quadlet-stacks/quadlet-stacks/template/README.md#2-stack-secrets).
+4. **Native Container Injection**: Stacks inject bound paths as native Podman secrets via `stack-secrets`. For implementation details, see [ARCHITECTURE.md](../nix-quadlet-stacks/ARCHITECTURE.md#c-core-infrastructure-directives).
 
 ---
 

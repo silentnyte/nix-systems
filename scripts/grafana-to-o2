@@ -1,0 +1,635 @@
+#!/usr/bin/env python3
+"""
+grafana-to-o2 — Convert a Grafana dashboard JSON to OpenObserve (O2) format.
+
+Usage:
+    grafana-to-o2 <input.json> [output.json]
+
+If output.json is omitted the result is written to <input>_o2.json.
+
+Implements all 12 steps from the grafana-to-o2 SKILL.md:
+  1. Read the source dashboard
+  2. Split panels into tabs (rows → tabs)
+  3. Convert grid coordinates
+  4. Map panel types
+  5. Convert queries
+  6. Convert dashboard variables
+  7. Map units
+  8. Build the O2 panel config block
+  9. Table panel special handling
+ 10. Assemble the O2 dashboard JSON
+ 11. O2 panel ID generation
+ 12. O2 panel boilerplate fields
+"""
+
+import json
+import re
+import random
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+# ---------------------------------------------------------------------------
+# §4 — Panel type mapping
+# ---------------------------------------------------------------------------
+PANEL_TYPE_MAP: dict[str, str] = {
+    "timeseries": "line",
+    "barchart": "bar",
+    "bargauge": "bar",
+    "gauge": "gauge",
+    "stat": "metric",
+    "table": "table",
+    "piechart": "donut",
+    "text": "html",
+    "logs": "logs",
+}
+
+# ---------------------------------------------------------------------------
+# §7 — Unit mapping
+# ---------------------------------------------------------------------------
+UNIT_MAP: dict[str, str | None] = {
+    "percent": "percent",
+    "percentunit": "percent-1",
+    "bytes": "bytes",
+    "bits": "bits",
+    "Bps": "bytes/sec",
+    "bps": "bits/sec",
+    "kbytes": "kilobytes",
+    "mbytes": "megabytes",
+    "gbytes": "gigabytes",
+    "s": "seconds",
+    "ms": "milliseconds",
+    "µs": "microseconds",
+    "us": "microseconds",  # ASCII alias sometimes used
+    "ns": "nanoseconds",
+    "short": None,
+    "none": None,
+    "dateTimeFromNow": None,
+    "dtdurationms": "milliseconds",
+    "ops": "short",
+    "reqps": "short",
+    "celsius": "celsius",
+}
+
+# ---------------------------------------------------------------------------
+# §10 — Time range conversion
+# ---------------------------------------------------------------------------
+TIME_MAP: dict[str, str] = {
+    "now-5m": "5m",
+    "now-15m": "15m",
+    "now-1h": "1h",
+    "now-3h": "3h",
+    "now-6h": "6h",
+    "now-12h": "12h",
+    "now-24h": "1d",
+    "now-1d": "1d",
+    "now-7d": "7d",
+    "now-30d": "30d",
+}
+
+CUSTOM_CHART_CONTENT = (
+    " // To know more about ECharts , \n"
+    "// visit: https://echarts.apache.org/examples/en/index.html \n"
+    "// Example: https://echarts.apache.org/examples/en/editor.html?c=line-simple \n"
+    "// Define your ECharts 'option' here. \n"
+    "// 'data' variable is available for use and contains the response data from the search result and it is an array.\n"
+    "option = {  \n \n};\n  "
+)
+
+
+# ---------------------------------------------------------------------------
+# §11 — Panel ID generator
+# ---------------------------------------------------------------------------
+class PanelIdGenerator:
+    """Generates unique Panel IDs, preferring slugified titles."""
+
+    def __init__(self) -> None:
+        self._used: set[str] = set()
+
+    def next(self, title: str | None = None) -> str:
+        base = _slug(title) if title else "panel"
+        candidate = f"Panel_{base}"
+
+        # Ensure uniqueness
+        counter = 1
+        final_id = candidate
+        while final_id in self._used:
+            final_id = f"{candidate}_{counter}"
+            counter += 1
+
+        self._used.add(final_id)
+        return final_id
+
+
+# ---------------------------------------------------------------------------
+# Helper utilities
+# ---------------------------------------------------------------------------
+
+def _slug(name: str | None) -> str:
+    """Convert a name to a slug (lowercase, alphanumeric + underscores)."""
+    if name is None:
+        return "default"
+    s = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+    return s or "default"
+
+
+def _convert_unit(grafana_unit: str | None) -> str:
+    """§7 — Map a Grafana unit string to an O2 unit string."""
+    if grafana_unit is None or grafana_unit == "none":
+        return "none"
+    return UNIT_MAP.get(grafana_unit, grafana_unit)  # fallback to verbatim
+
+
+def _convert_legend_format(legend: str | None, title: str | None = None) -> str:
+    """§5 — Convert Grafana legendFormat to O2 promql_legend."""
+    if not legend or legend == "__auto":
+        return title or ""
+    # Replace {{ label }} → { label }
+    result = re.sub(r"\{\{([^}]+)\}\}", r"{\1}", legend)
+    return result
+
+
+def _replace_macros(query: str) -> str:
+    """Replace Grafana macros with static defaults for O2."""
+    query = query.replace("$__rate_interval", "5m")
+    query = query.replace("$__range", "1h")
+    query = query.replace("$__interval", "1m")
+    return query
+
+
+def _convert_time_range(time_from: str, time_to: str) -> dict:
+    """§10 — Convert Grafana time range to O2 defaultDatetimeDuration."""
+    relative = TIME_MAP.get(time_from)
+    if relative:
+        return {"type": "relative", "relativeTimePeriod": relative}
+    # Absolute fallback
+    return {
+        "type": "absolute",
+        "startTime": time_from,
+        "endTime": time_to,
+    }
+
+
+def _convert_color_mode(grafana_mode: str | None) -> str:
+    """§8 — Map Grafana color mode to O2 color mode."""
+    if grafana_mode in ("palette-classic", "fixed"):
+        return grafana_mode
+    # thresholds, gradients, continuous-* → palette-classic
+    return "palette-classic"
+
+
+def _convert_interpolation(grafana_interp: str | None) -> str:
+    """§8 — Map Grafana lineInterpolation to O2 line_interpolation."""
+    mapping = {
+        "linear": "linear",
+        "smooth": "smooth",
+        "stepBefore": "step_start",
+        "stepAfter": "step_end",
+    }
+    return mapping.get(grafana_interp or "linear", "linear")
+
+
+# ---------------------------------------------------------------------------
+# §5 — Query conversion
+# ---------------------------------------------------------------------------
+
+def _convert_query(target: dict, panel_title: str | None = None) -> dict | None:
+    """Convert a single Grafana target to an O2 query entry.
+
+    Returns None if the target should be omitted (hidden).
+    """
+    if target.get("hide", False):
+        return None
+
+    expr = target.get("expr", target.get("query", ""))
+    expr = _replace_macros(expr)
+
+    legend = _convert_legend_format(target.get("legendFormat"), panel_title)
+
+    return {
+        "query": expr,
+        "vrlFunctionQuery": "",
+        "customQuery": True,
+        "fields": {
+            "stream": "",
+            "stream_type": "metrics",
+            "x": [],
+            "y": [],
+            "z": [],
+            "breakdown": [],
+            "filter": {
+                "filterType": "group",
+                "logicalOperator": "AND",
+                "conditions": [],
+            },
+        },
+        "config": {
+            "promql_legend": legend,
+            "layer_type": "scatter",
+            "weight_fixed": 1,
+            "limit": 0,
+            "time_shift": [],
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
+# §6 — Variable conversion
+# ---------------------------------------------------------------------------
+
+def _parse_label_values(query_str: str) -> tuple[str, str]:
+    """Extract metric name and label from label_values(metric{...}, label)."""
+    m = re.match(r"label_values\(\s*([^{,]+)", query_str)
+    metric = m.group(1).strip() if m else query_str
+
+    # Extract second argument (label name)
+    m2 = re.search(r",\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\)", query_str)
+    label = m2.group(1) if m2 else "instance"
+
+    return metric, label
+
+
+def _convert_variable(gvar: dict) -> dict | None:
+    """§6 — Convert a single Grafana template variable to O2 format.
+
+    Returns None for datasource variables (skip).
+    """
+    vtype = gvar.get("type", "")
+    name = gvar.get("name", "")
+    label = gvar.get("label") or name
+
+    if vtype == "datasource":
+        return None  # skip
+
+    if vtype == "query":
+        raw_query = gvar.get("query", "")
+        if isinstance(raw_query, dict):
+            raw_query = raw_query.get("query", "")
+        metric, field = _parse_label_values(raw_query)
+
+        return {
+            "name": name,
+            "label": label,
+            "type": "query_values",
+            "query": metric,
+            "field": field,
+            "filters": [],
+            "value": "",
+            "options": [],
+            "isLoading": False,
+            "isMultiValue": gvar.get("multi", False),
+            "isAll": gvar.get("includeAll", False),
+            "defaultValue": gvar.get("allValue", ".*"),
+        }
+
+    if vtype == "custom":
+        raw = gvar.get("query", gvar.get("options", ""))
+        if isinstance(raw, str):
+            options = [o.strip() for o in raw.split(",") if o.strip()]
+        else:
+            options = [str(o) for o in raw]
+        return {
+            "name": name,
+            "label": label,
+            "type": "custom",
+            "value": options[0] if options else "",
+            "options": options,
+            "isMultiValue": gvar.get("multi", False),
+        }
+
+    if vtype == "constant":
+        return {
+            "name": name,
+            "label": label,
+            "type": "constant",
+            "value": gvar.get("query", gvar.get("current", {}).get("value", "")),
+        }
+
+    if vtype == "textbox":
+        return {
+            "name": name,
+            "label": label,
+            "type": "constant",
+            "value": gvar.get("query", ""),
+        }
+
+    # Fallback: emit as constant so it's not silently dropped
+    return {
+        "name": name,
+        "label": label,
+        "type": "constant",
+        "value": str(gvar.get("current", {}).get("value", "")),
+    }
+
+
+# ---------------------------------------------------------------------------
+# §8 — Panel config block
+# ---------------------------------------------------------------------------
+
+def _build_panel_config(panel: dict, o2_type: str) -> dict:
+    """§8 — Build the O2 config object from Grafana options and fieldConfig."""
+    options = panel.get("options", {})
+    field_defaults = panel.get("fieldConfig", {}).get("defaults", {})
+    color_info = field_defaults.get("color", {})
+    custom = field_defaults.get("custom", {})
+
+    # Legend
+    legend = options.get("legend", {})
+    show_legends = legend.get("showLegend", True)
+    # Metric/gauge panels look better without legends in O2
+    if o2_type in ("metric", "gauge"):
+        show_legends = False
+
+    placement = legend.get("placement")
+    if not show_legends:
+        legends_position = None
+    elif placement in ("right", "bottom"):
+        legends_position = placement
+    else:
+        legends_position = None
+
+    # Unit & Decimals
+    o2_unit = _convert_unit(field_defaults.get("unit"))
+    decimals = field_defaults.get("decimals")
+
+    # Shared base for all panel types
+    cfg: dict = {
+        "show_legends": show_legends,
+        "legends_position": legends_position,
+        "unit": o2_unit,
+        "decimals": decimals if decimals is not None else 0,
+        # map fields: null for metric types, null by default for chart types too
+        "base_map": None,
+        "map_view": None,
+        "drilldown": [],
+        "mark_line": [],
+        "override_config": [],
+        "connect_nulls": False,
+        "no_value_replacement": "",
+        "wrap_table_cells": False,
+        "table_transpose": False,
+        "table_dynamic_columns": False,
+        "color": {
+            "mode": _convert_color_mode(color_info.get("mode")),
+            "fixedColor": [],
+            "seriesBy": "last",
+        },
+        "trellis": {"layout": None, "num_of_columns": 1},
+    }
+
+    # Line/bar/donut panels get chart-specific fields
+    if o2_type in ("line", "bar", "donut"):
+        interp = _convert_interpolation(custom.get("lineInterpolation"))
+        cfg.update({
+            "line_thickness": 1.5,
+            "step_value": "0",
+            "top_results_others": False,
+            "axis_border_show": True,
+            "label_option": {"rotate": 0},
+            "show_symbol": False,
+            "line_interpolation": interp,
+            "legend_width": {"unit": "px"},
+        })
+
+    return cfg
+
+
+# ---------------------------------------------------------------------------
+# §2–§3 — Split panels into tabs and convert grid coordinates
+# ---------------------------------------------------------------------------
+
+def _split_into_tabs(grafana_panels: list[dict]) -> list[dict]:
+    """§2 — Group Grafana panels into tabs based on row panels."""
+    tabs: list[dict] = []
+    current_tab_name = "Default"
+    current_panels: list[dict] = []
+
+    for panel in grafana_panels:
+        if panel.get("type") == "row":
+            # Save current tab if it has panels
+            if current_panels:
+                tabs.append({"name": current_tab_name, "panels": current_panels})
+            current_tab_name = panel.get("title") or "Default"
+            current_panels = []
+        else:
+            current_panels.append(panel)
+
+    # Flush the last (or only) tab
+    if current_panels or not tabs:
+        tabs.append({"name": current_tab_name, "panels": current_panels})
+
+    return tabs
+
+
+def _convert_layout(panels: list[dict]) -> list[tuple[dict, dict]]:
+    """§3 — Assign O2 layout coords. 
+    
+    Metric panels get h=8, others h=16. 
+    Returns list of (grafana_panel, o2_layout).
+    """
+    sorted_panels = sorted(panels, key=lambda p: (p.get("gridPos", {}).get("y", 0), p.get("gridPos", {}).get("x", 0)))
+
+    results: list[tuple[dict, dict]] = []
+    prev_grafana_y: int | None = None
+    o2_y = 0
+    max_height_in_row = 0
+    panel_index = 1
+
+    for panel in sorted_panels:
+        gpos = panel.get("gridPos", {})
+        g_y = gpos.get("y", 0)
+        g_x = gpos.get("x", 0)
+        g_w = gpos.get("w", 24)
+
+        g_type = panel.get("type", "")
+        h = 8 if g_type in ("stat", "gauge", "bargauge") else 16
+
+        if prev_grafana_y is None:
+            o2_y = 0
+            max_height_in_row = h
+        elif g_y > prev_grafana_y:
+            o2_y += max_height_in_row
+            max_height_in_row = h
+        else:
+            max_height_in_row = max(max_height_in_row, h)
+
+        prev_grafana_y = g_y
+
+        layout = {
+            "x": g_x * 8,
+            "y": o2_y,
+            "w": g_w * 8,
+            "h": h,
+            "i": panel_index,
+        }
+        results.append((panel, layout))
+        panel_index += 1
+
+    return results
+
+
+# ---------------------------------------------------------------------------
+# §12 — Full panel conversion
+# ---------------------------------------------------------------------------
+
+def _convert_panel(panel: dict, layout: dict, id_gen: PanelIdGenerator) -> dict:
+    """§12 — Build a complete O2 panel object from a Grafana panel."""
+    g_type = panel.get("type", "timeseries")
+    o2_type = PANEL_TYPE_MAP.get(g_type, "line")
+    title = panel.get("title", "")
+
+    # Queries (§5)
+    targets = panel.get("targets", [])
+    queries = [q for q in (_convert_query(t, title) for t in targets) if q is not None]
+
+    # Config (§8)
+    config = _build_panel_config(panel, o2_type)
+
+    # HTML content for text panels
+    html_content = ""
+    if g_type == "text":
+        html_content = panel.get("options", {}).get("content", "")
+
+    o2_panel: dict = {
+        "id": id_gen.next(title),
+        "type": o2_type,
+        "title": title,
+        "description": panel.get("description", ""),
+        "config": config,
+        "queryType": "promql",
+        "queries": queries,
+        "layout": layout,
+        "htmlContent": html_content,
+        "markdownContent": "",
+    }
+
+    # §9 — Table panel note (cannot auto-convert transformations)
+    if g_type == "table" and panel.get("transformations"):
+        o2_panel["_note"] = (
+            "Table transformations (merge/organize/filterFieldsByName) could not be "
+            "auto-converted. Please configure column display manually in the O2 table panel editor."
+        )
+
+    return o2_panel
+
+
+# ---------------------------------------------------------------------------
+# Main conversion function
+# ---------------------------------------------------------------------------
+
+def convert(grafana: dict) -> dict:
+    """Convert a parsed Grafana dashboard dict to an O2 dashboard dict."""
+    id_gen = PanelIdGenerator()
+    warnings: list[str] = []
+
+    # §1 — Extract top-level fields
+    title = grafana.get("title", "Untitled Dashboard")
+    uid = grafana.get("uid", "")
+    description = grafana.get("description", "")
+    grafana_panels = grafana.get("panels", [])
+    templating = grafana.get("templating", {})
+    time_cfg = grafana.get("time", {})
+    time_from = time_cfg.get("from", "now-1h")
+    time_to = time_cfg.get("to", "now")
+
+    # §2 — Split into tabs
+    raw_tabs = _split_into_tabs(grafana_panels)
+
+    # §3–§12 — Convert each tab's panels
+    o2_tabs: list[dict] = []
+    for raw_tab in raw_tabs:
+        tab_name = raw_tab["name"]
+        tab_id = _slug(tab_name)
+        panel_layout_pairs = _convert_layout(raw_tab["panels"])
+
+        o2_panels: list[dict] = []
+        for g_panel, layout in panel_layout_pairs:
+            # Warn about unknown types
+            g_type = g_panel.get("type", "")
+            if g_type not in PANEL_TYPE_MAP and g_type not in ("row",):
+                warnings.append(f"Unknown panel type '{g_type}' in panel '{g_panel.get('title', '?')}'; defaulting to 'line'.")
+            # Warn about unknown units
+            unit = g_panel.get("fieldConfig", {}).get("defaults", {}).get("unit")
+            if unit and unit not in UNIT_MAP:
+                warnings.append(f"Unknown unit '{unit}' in panel '{g_panel.get('title', '?')}'; unit field omitted.")
+
+            o2_panels.append(_convert_panel(g_panel, layout, id_gen))
+
+        o2_tabs.append({"tabId": tab_id, "name": tab_name, "panels": o2_panels})
+
+    # §6 — Convert variables
+    o2_variables: list[dict] = []
+    for gvar in templating.get("list", []):
+        v = _convert_variable(gvar)
+        if v is not None:
+            o2_variables.append(v)
+
+    # §10 — Time range
+    datetime_duration = _convert_time_range(time_from, time_to)
+
+    o2_dashboard: dict = {
+        "version": 8,
+        "dashboardId": uid,
+        "title": title,
+        "description": description,
+        "role": "",
+        "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "tabs": o2_tabs,
+        "variables": {
+            "list": o2_variables,
+            "showDynamicFilters": True,
+        },
+        "defaultDatetimeDuration": datetime_duration,
+    }
+
+    if warnings:
+        o2_dashboard["_conversionWarnings"] = warnings
+
+    return o2_dashboard
+
+
+# ---------------------------------------------------------------------------
+# CLI entry point
+# ---------------------------------------------------------------------------
+
+def main() -> None:
+    if len(sys.argv) < 2:
+        print(f"Usage: {sys.argv[0]} <grafana_dashboard.json> [output.json]", file=sys.stderr)
+        sys.exit(1)
+
+    input_path = Path(sys.argv[1])
+    if not input_path.exists():
+        print(f"Error: file not found: {input_path}", file=sys.stderr)
+        sys.exit(1)
+
+    if len(sys.argv) >= 3:
+        output_path = Path(sys.argv[2])
+    else:
+        output_path = input_path.with_name(input_path.stem + "_o2.json")
+
+    with input_path.open(encoding="utf-8") as fh:
+        grafana = json.load(fh)
+
+    o2 = convert(grafana)
+
+    with output_path.open("w", encoding="utf-8") as fh:
+        json.dump(o2, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
+
+    print(f"✓ Converted '{input_path}' → '{output_path}'")
+
+    warnings = o2.get("_conversionWarnings", [])
+    if warnings:
+        print(f"\n⚠ {len(warnings)} warning(s):")
+        for w in warnings:
+            print(f"  • {w}")
+
+    # Validate JSON roundtrip
+    with output_path.open(encoding="utf-8") as fh:
+        json.load(fh)
+    print("✓ Output is valid JSON.")
+
+
+if __name__ == "__main__":
+    main()
