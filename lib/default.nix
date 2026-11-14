@@ -1,37 +1,5 @@
 lib: pkgs: {
   myLib = with lib; rec {
-    # Create a conditional merge
-    mkIfElse = p: yes: no:
-      mkMerge [
-        (mkIf p yes)
-        (mkIf (!p) no)
-      ];
-
-    # Read subdirectories containing a default.nix file
-    readSubdirs = basePath:
-      builtins.concatMap (
-        name:
-          if builtins.pathExists (basePath + "/${name}/default.nix")
-          then [(basePath + "/${name}")]
-          else []
-      ) (builtins.attrNames (builtins.readDir basePath));
-
-    # Recursively merge a list of attribute sets
-    recursiveMerge = attrList: let
-      f = attrPath:
-        zipAttrsWith (
-          n: values:
-            if tail values == []
-            then head values
-            else if all isList values
-            then unique (concatLists values)
-            else if all isAttrs values
-            then f (attrPath ++ [n]) values
-            else last values
-        );
-    in
-      f [] attrList;
-
     # Flatten a nested attribute set into a single level with delimited keys
     flattenAttrs = prefix: delim: attrs:
       attrs
@@ -275,75 +243,27 @@ lib: pkgs: {
       domains = allDomains;
     };
 
-    # Retrieve all Grafana dashboards from enabled stacks across local and source hosts
-    getGrafanaDashboards = {
+    # Retrieve all dashboards (e.g., `grafanaDashboards`, `openobserveDashboards`) from enabled stacks across local and source hosts
+    getStackDashboards = {
       outputs,
       localHMConfig,
       sourceHosts,
+      attr ? "grafanaDashboards",
     }: let
-      # Get local dashboards
-      localStacks = localHMConfig.hmStacks or {};
-      localEnabledWithDashboards =
-        filterAttrs (
-          _name: cfg:
-            (cfg.enable or false) && (cfg ? grafanaDashboards) && (cfg.grafanaDashboards != [])
-        )
-        localStacks;
-      localDashboards = mapAttrs (_name: cfg: cfg.grafanaDashboards) localEnabledWithDashboards;
-
-      # Get source host dashboards
-      getSourceHM = sourceHost:
-        outputs.nixosConfigurations.${sourceHost}.config.home-manager.users.vops;
-
-      processSourceHost = sourceHost: let
-        hmConfig = getSourceHM sourceHost;
-        stacks = hmConfig.hmStacks or {};
+      collectFromStacks = stacks: let
         enabledWithDashboards =
           filterAttrs (
             _name: cfg:
-              (cfg.enable or false) && (cfg ? grafanaDashboards) && (cfg.grafanaDashboards != [])
+              (cfg.enable or false) && (cfg ? ${attr}) && (cfg.${attr} != [])
           )
           stacks;
       in
-        mapAttrs (_name: cfg: cfg.grafanaDashboards) enabledWithDashboards;
+        mapAttrs (_name: cfg: cfg.${attr}) enabledWithDashboards;
 
-      results = map processSourceHost sourceHosts;
-    in
-      foldl recursiveUpdate localDashboards results;
-
-    # Retrieve all OpenObserve dashboards from enabled stacks across local and source hosts
-    getOpenObserveDashboards = {
-      outputs,
-      localHMConfig,
-      sourceHosts,
-    }: let
-      # Get local dashboards
-      localStacks = localHMConfig.hmStacks or {};
-      localEnabledWithDashboards =
-        filterAttrs (
-          _name: cfg:
-            (cfg.enable or false) && (cfg ? openobserveDashboards) && (cfg.openobserveDashboards != [])
-        )
-        localStacks;
-      localDashboards = mapAttrs (_name: cfg: cfg.openobserveDashboards) localEnabledWithDashboards;
-
-      # Get source host dashboards
+      localDashboards = collectFromStacks (localHMConfig.hmStacks or {});
       getSourceHM = sourceHost:
         outputs.nixosConfigurations.${sourceHost}.config.home-manager.users.vops;
-
-      processSourceHost = sourceHost: let
-        hmConfig = getSourceHM sourceHost;
-        stacks = hmConfig.hmStacks or {};
-        enabledWithDashboards =
-          filterAttrs (
-            _name: cfg:
-              (cfg.enable or false) && (cfg ? openobserveDashboards) && (cfg.openobserveDashboards != [])
-          )
-          stacks;
-      in
-        mapAttrs (_name: cfg: cfg.openobserveDashboards) enabledWithDashboards;
-
-      results = map processSourceHost sourceHosts;
+      results = map (sourceHost: collectFromStacks ((getSourceHM sourceHost).hmStacks or {})) sourceHosts;
     in
       foldl recursiveUpdate localDashboards results;
 
