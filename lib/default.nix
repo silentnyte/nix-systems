@@ -241,6 +241,28 @@ lib: pkgs: {
       domains = allDomains;
     };
 
+    # Retrieve active edge ingress services targeting the current host from an edge host (default "vps")
+    getEdgeValidationServices = {
+      outputs,
+      systemInfo,
+      edgeHost ? "vps",
+    }: let
+      edgeHM = outputs.nixosConfigurations.${edgeHost}.config.home-manager.users.vops;
+      edgeServices = edgeHM.hmStacks.traefik.edgeIngress.services or {};
+      hostServices =
+        filterAttrs (
+          _name: svc:
+            (svc.mode or "blocked") != "blocked" && (svc.node or "") == systemInfo.systemName
+        )
+        edgeServices;
+    in
+      mapAttrs (
+        _name: svc: {
+          inherit (svc) subdomain extraRule;
+        }
+      )
+      hostServices;
+
     # Retrieve all dashboards (e.g., `grafanaDashboards`, `openobserveDashboards`) from enabled stacks across local and source hosts
     getStackDashboards = {
       outputs,
