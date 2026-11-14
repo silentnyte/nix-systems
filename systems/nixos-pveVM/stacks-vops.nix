@@ -1,5 +1,6 @@
 {
   systemInfo,
+  systemsConfig,
   config,
   osConfig,
   lib,
@@ -192,6 +193,14 @@ in {
       enable = true;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
       # extraDynamicConfig = outputs.nixosConfigurations.nixos-vps.config."home-manager".users.vops.hmStacks.traefik.dynamicConfigExport;
+      proxyValidation = {
+        enable = true;
+        secret = config.sops.secrets."traefik/edge_proxy_signature".path;
+        edgeIP = systemsConfig.vps.tsIP;
+        services = myLib.getEdgeValidationServices {
+          inherit outputs systemInfo;
+        };
+      };
     };
 
     test = {
@@ -199,12 +208,6 @@ in {
       dbPassword = config.sops.secrets."test/db_password".path;
       secretEnv = config.sops.secrets."test/secret_env".path;
     };
-  };
-
-  virtualisation.quadlet.containers.traefik = {
-    stack-files = [
-      "${config.sops.templates."traefik-edge-proxy-validation.yml".path}:${config.hmStacks.common.stacksConfigDir}/traefik/conf.d/15-proxy-validation.yml:0400"
-    ];
   };
 
   virtualisation.quadlet.containers.esphome.meta.subdomain = "esphome-build";

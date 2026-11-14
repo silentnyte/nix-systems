@@ -165,40 +165,5 @@
       group = "users";
       mode = "0440";
     };
-
-    "traefik-edge-proxy-validation.yml" = {
-      content = ''
-        http:
-          routers:
-            loki-edge:
-              rule: "Host(`loki.${systemInfo.domain}`) && ClientIP(`${systemsConfig.vps.tsIP}/32`) && Header(`X-Proxy-Signature`, `${config.sops.placeholder."traefik/edge_proxy_signature"}`) && (PathPrefix(`/loki/api/v1/push`) || Path(`/ready`))"
-              service: "loki"
-              priority: 100
-              entryPoints:
-                - "websecure"
-                - "websecure-internal"
-              tls:
-                certResolver: "letsencrypt"
-              middlewares:
-                - "public-ratelimit@file"
-                - "security-headers@file"
-
-            prometheus-edge:
-              rule: "Host(`prometheus.${systemInfo.domain}`) && ClientIP(`${systemsConfig.vps.tsIP}/32`) && Header(`X-Proxy-Signature`, `${config.sops.placeholder."traefik/edge_proxy_signature"}`) && (PathPrefix(`/api/v1/write`) || Path(`/ready`) || Path(`/-/healthy`))"
-              service: "prometheus"
-              priority: 100
-              entryPoints:
-                - "websecure"
-                - "websecure-internal"
-              tls:
-                certResolver: "letsencrypt"
-              middlewares:
-                - "public-ratelimit@file"
-                - "security-headers@file"
-      '';
-      owner = "vops";
-      group = "users";
-      mode = "0440";
-    };
   };
 }

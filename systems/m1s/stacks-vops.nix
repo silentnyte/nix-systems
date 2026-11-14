@@ -10,7 +10,7 @@
 }:
 with lib; let
   remoteDnsConfig = myLib.getRemoteDNSConfig {
-    inherit inputs outputs systemInfo;
+    inherit systemsConfig outputs systemInfo;
     sourceHosts = ["nixos-pveVM" "vps"];
     # ipOverrides = {
     #   vps = "192.0.2.1";
@@ -203,6 +203,14 @@ in {
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
       extraDynamicConfig = import "${inputs.nix-private}/systems/m1s/extraDynamicConfig.nix" {inherit lib systemInfo;};
       # extraDynamicConfig = outputs.nixosConfigurations.nixos-vps.config."home-manager".users.vops.hmStacks.traefik.dynamicConfigExport;
+      proxyValidation = {
+        enable = true;
+        secret = config.sops.secrets."traefik/edge_proxy_signature".path;
+        edgeIP = systemsConfig.vps.tsIP;
+        services = myLib.getEdgeValidationServices {
+          inherit outputs systemInfo;
+        };
+      };
     };
 
     vaultwarden = {

@@ -160,7 +160,8 @@ MERGED_SERVICES=$(jq -n \
       mode: ($existingSvcs[.key].mode // "blocked"),
       subdomain: ($existingSvcs[.key].subdomain // .value.subdomain // null),
       port: ($existingSvcs[.key].port // null),
-      scheme: ($existingSvcs[.key].scheme // null)
+      scheme: ($existingSvcs[.key].scheme // null),
+      extraRule: ($existingSvcs[.key].extraRule // null)
     }
   }) |
   from_entries
@@ -201,6 +202,7 @@ format_service() {
   local SVC_SUB=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].subdomain')
   local SVC_PORT=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].port')
   local SVC_SCHEME=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].scheme')
+  local SVC_EXTRARULE=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].extraRule')
 
   local buf=""
   buf+="${pfx_outer}${svc} = {"$'\n'
@@ -215,6 +217,9 @@ format_service() {
   fi
   if [ "$SVC_SCHEME" != "null" ] && [ -n "$SVC_SCHEME" ] && [ "$SVC_SCHEME" != "https" ]; then
     buf+="${pfx_inner}scheme = \"${SVC_SCHEME}\";"$'\n'
+  fi
+  if [ "$SVC_EXTRARULE" != "null" ] && [ -n "$SVC_EXTRARULE" ]; then
+    buf+="${pfx_inner}extraRule = \"${SVC_EXTRARULE}\";"$'\n'
   fi
 
   buf+="${pfx_outer}};"$'\n'

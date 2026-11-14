@@ -3,6 +3,10 @@
   config,
   ...
 }: {
+  imports = [
+    ./edge-ingress.nix
+  ];
+
   # Direct telemetry endpoints to host gateway (169.254.1.2) so Alloy routes locally through Traefik
   virtualisation.quadlet.containers.alloy.containerConfig.addHosts = [
     "loki.${systemInfo.domain}:169.254.1.2"
@@ -79,7 +83,13 @@
 
     traefik = {
       enable = true;
-      edgeIngress.enable = true;
+      edgeIngress = {
+        enable = true;
+        proxyAuth = {
+          enable = true;
+          secret = config.sops.secrets."traefik/edge_proxy_signature".path;
+        };
+      };
       remoteExport.enable = true;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
     };
