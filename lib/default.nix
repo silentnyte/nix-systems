@@ -68,10 +68,8 @@ lib: pkgs: {
       message = "The following users have LDAP groups assigned that are not defined in lldap.bootstrap.groups:\n  - ${builtins.concatStringsSep "\n  - " messageParts}";
     };
 
-    # Retrieve all Traefik hostnames mapped to their host's IP address from system-info.nix in nix-private
-    getTraefikHosts = inputs: outputs: hostName: let
-      usersInfo = import "${inputs.nix-private}/system-users.nix" {inherit lib;};
-      systemsConfig = import "${inputs.nix-private}/system-info.nix" {inherit lib usersInfo;};
+    # Retrieve all Traefik hostnames mapped to their host's IP address from systemsConfig
+    getTraefikHosts = systemsConfig: outputs: hostName: let
       hostIP = systemsConfig.${hostName}.hostIP;
       subdomain = systemsConfig.${hostName}.subdomain or "";
       domain = systemsConfig.${hostName}.domain or "example.com";
@@ -99,7 +97,7 @@ lib: pkgs: {
 
     # Generate Blocky DNS mapping and assert conflicts from source hosts
     getRemoteDNSConfig = {
-      inputs,
+      systemsConfig,
       outputs,
       systemInfo,
       sourceHosts,
@@ -107,11 +105,11 @@ lib: pkgs: {
       ipOverrides ? {},
     }: let
       currentHostName = systemInfo.systemName;
-      localDomains = getTraefikHosts inputs outputs currentHostName;
+      localDomains = getTraefikHosts systemsConfig outputs currentHostName;
       localKeys = filter (d: !hasPrefix "*" d) (builtins.attrNames localDomains);
 
       processSourceHost = sourceHost: let
-        sourceDomains = getTraefikHosts inputs outputs sourceHost;
+        sourceDomains = getTraefikHosts systemsConfig outputs sourceHost;
         mappedDomains =
           if builtins.hasAttr sourceHost ipOverrides
           then lib.mapAttrs (_: _: ipOverrides.${sourceHost}) sourceDomains
