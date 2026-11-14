@@ -69,7 +69,7 @@
     curl
     gitMinimal
     jq
-    # nodejs
+    nodejs
     python3 # for ansible and scripting
     sqlite
     wget
