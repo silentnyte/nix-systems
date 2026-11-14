@@ -1,7 +1,6 @@
 {inputs, ...}: {
   imports = [
     inputs.nix-quadlet-stacks.stackModules.default
-    ../systems/vps/edge-ingress.nix
   ];
 
   # CONFIG: Enable Home-Manager Modules
