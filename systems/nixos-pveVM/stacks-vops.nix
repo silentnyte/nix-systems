@@ -8,16 +8,18 @@
   ...
 }:
 with lib; let
-  grafanaDashboards = myLib.getGrafanaDashboards {
+  grafanaDashboards = myLib.getStackDashboards {
     inherit outputs;
     localHMConfig = config;
     sourceHosts = ["m1s"];
+    attr = "grafanaDashboards";
   };
 
-  openobserveDashboards = myLib.getOpenObserveDashboards {
+  openobserveDashboards = myLib.getStackDashboards {
     inherit outputs;
     localHMConfig = config;
     sourceHosts = ["m1s"];
+    attr = "openobserveDashboards";
   };
 in {
   # CONFIG: Home-Manager Quadlet-Nix Stacks Configuration
