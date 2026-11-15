@@ -154,6 +154,7 @@ in {
       bootstrap = {
         cleanUp = true;
         inherit (remoteLldapConfig) groups;
+
         users = let
           ldapUsers = lib.filterAttrs (_: u: builtins.hasAttr "ldap" u) usersInfo;
         in
@@ -162,6 +163,10 @@ in {
             inherit (user) email displayName firstName lastName;
             password_file = config.sops.secrets.${user.ldap.password_secret_key}.path;
             inherit (user.ldap) groups;
+            sshpubkey =
+              if (user.sshPublicKey or null) != null && user.sshPublicKey != ""
+              then [user.sshPublicKey]
+              else null;
           })
           ldapUsers;
       };
