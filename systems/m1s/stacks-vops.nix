@@ -95,12 +95,6 @@ in {
       agentPassword = config.sops.secrets."crowdsec/agent_password".path;
     };
 
-    esphome = {
-      enable = true;
-      # secrets = config.sops.secrets."esphome/secrets".path;
-      adminPassword = config.sops.secrets."esphome/admin_password".path;
-    };
-
     forgejo = {
       enable = true;
       sshPort = "2222";
