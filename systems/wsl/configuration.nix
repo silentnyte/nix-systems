@@ -15,6 +15,8 @@
     startMenuLaunchers = true;
     # Support running ARM64 code on x64 WSL
     interop.register = true;
+    # Use Windows host GPU drivers (/usr/lib/wsl/lib) instead of building Linux NVIDIA kernel modules
+    useWindowsDriver = true;
   };
 
   # Override WSL's default user UID (1000) to match the canonical admin UID (1001)
@@ -74,6 +76,17 @@
     sqlite
     wget
   ];
+
+  # NVIDIA Container Toolkit CDI generation for GPU passthrough in Podman (e.g., Ollama)
+  # Stub hardware.nvidia.package so nixpkgs does not pull unfree Linux nvidia-x11 on WSL
+  hardware.nvidia.package = pkgs.runCommand "nvidia-wsl-stub" {} "mkdir -p $out/lib";
+  hardware.nvidia-container-toolkit = {
+    enable = true;
+    discovery-mode = "wsl";
+    suppressNvidiaDriverAssertion = true;
+    mount-nvidia-executables = false;
+    mount-nvidia-docker-1-directories = false;
+  };
 
   # Change default SSH port for WSL
   services.openssh.ports = [2222];
