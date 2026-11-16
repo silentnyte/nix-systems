@@ -38,36 +38,6 @@ lib: pkgs: {
     # Read a YAML file and convert to Nix value
     readYAML = path: fromYAML (builtins.readFile path);
 
-    # Generate an assertion to verify all LDAP groups assigned to users exist
-    assertLldapGroups = {
-      users, # config.hmStacks.lldap.bootstrap.users
-      groups, # config.hmStacks.lldap.bootstrap.groups
-      builtinGroups ? ["lldap_admin" "lldap_strict_readonly"],
-    }: let
-      definedGroups = builtins.attrNames groups;
-
-      # Identify missing groups for each user
-      userMissingGroups =
-        lib.mapAttrs (
-          _name: user:
-            filter (g: !(builtins.elem g definedGroups) && !(builtins.elem g builtinGroups)) (user.groups or [])
-        )
-        users;
-
-      # Filter to only users with missing groups
-      usersWithIssues = lib.filterAttrs (_name: missing: missing != []) userMissingGroups;
-
-      # Format error message lines for each user
-      messageParts =
-        lib.mapAttrsToList (
-          name: missing: "${name}: ${builtins.concatStringsSep ", " missing}"
-        )
-        usersWithIssues;
-    in {
-      assertion = usersWithIssues == {};
-      message = "The following users have LDAP groups assigned that are not defined in lldap.bootstrap.groups:\n  - ${builtins.concatStringsSep "\n  - " messageParts}";
-    };
-
     # Retrieve all Traefik hostnames mapped to their host's IP address from systemsConfig
     getTraefikHosts = systemsConfig: outputs: hostName: let
       hostIP = systemsConfig.${hostName}.hostIP;
@@ -328,6 +298,23 @@ lib: pkgs: {
       user ? "vops",
       filePrefix ? "borg",
     }: let
+      # Leading [A-Za-z0-9_] prevents values from being parsed as CLI flags (e.g. `podman exec -x`)
+      assertIdentifier = kind: val:
+        assert assertMsg (builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*" val != null)
+        "Invalid ${kind} '${val}': must match [A-Za-z0-9_][A-Za-z0-9_.-]*"; val;
+      # Pattern is passed through escapeShellArg; only line breaks could still break the script
+      assertDbPath = val:
+        assert assertMsg (builtins.match "[^\n\r]+" val != null)
+        "Invalid SQLite database path '${val}': must not contain line breaks"; val;
+      # dumpDir is embedded in sqlite3 dot-command quotes, so keep it to plain path characters
+      assertDumpDir = val:
+        assert assertMsg (builtins.match "/[A-Za-z0-9_./-]+" val != null)
+        "Invalid dumpDir '${val}': must be an absolute path matching /[A-Za-z0-9_./-]+"; val;
+
+      safeUser = assertIdentifier "dump user" user;
+      safePrefix = assertIdentifier "filePrefix" filePrefix;
+      safeDumpDir = assertDumpDir dumpDir;
+
       dbs = getBackupDatabases localHMConfig;
       hasPostgres = dbs.postgresContainers != [];
       hasSqlite = dbs.sqliteDatabases != [];
@@ -335,35 +322,91 @@ lib: pkgs: {
 
       dumpScript = pkgs.writeShellScript "borg-db-dump" ''
         set -euo pipefail
-        mkdir -p "${dumpDir}"
-        rm -f "${dumpDir}/${filePrefix}_"*
-        TARGET_UID=$(${pkgs.coreutils}/bin/id -u ${user} 2>/dev/null || echo 1000)
+        # Dumps contain full application data; keep them root-only
+        umask 077
+        ${pkgs.coreutils}/bin/install -d -m 0700 ${escapeShellArg safeDumpDir}
+        rm -f ${escapeShellArg "${safeDumpDir}/${safePrefix}_"}*
+        # No fallback UID: a wrong `user` must fail the backup, not silently skip dumps
+        TARGET_UID=$(${pkgs.coreutils}/bin/id -u ${escapeShellArg safeUser})
 
-        ${concatMapStringsSep "\n" (pg: ''
-            if ${pkgs.util-linux}/bin/runuser -u ${user} -- env XDG_RUNTIME_DIR=/run/user/$TARGET_UID ${pkgs.podman}/bin/podman ps --format '{{.Names}}' 2>/dev/null | ${pkgs.gnugrep}/bin/grep -qw "${pg.name}"; then
-              echo "Dumping PostgreSQL container: ${pg.name}..."
-              ${pkgs.util-linux}/bin/runuser -u ${user} -- env XDG_RUNTIME_DIR=/run/user/$TARGET_UID ${pkgs.podman}/bin/podman exec "${pg.name}" pg_dumpall -U "${pg.user}" | ${pkgs.gzip}/bin/gzip -9 > "${dumpDir}/${filePrefix}_postgres_${pg.name}.sql.gz"
+        as_user() {
+          ${pkgs.util-linux}/bin/runuser -u ${escapeShellArg safeUser} -- env XDG_RUNTIME_DIR=/run/user/"$TARGET_UID" "$@"
+        }
+
+        ${concatMapStringsSep "\n" (pg: let
+            pgName = assertIdentifier "postgres container name" pg.name;
+            pgUser = assertIdentifier "postgres user" pg.user;
+          in ''
+            # Inspect `.State.Running` directly to avoid `podman ps | grep` SIGPIPE under pipefail
+            pg_state=$(as_user ${pkgs.podman}/bin/podman inspect --type container -f '{{.State.Running}}' ${escapeShellArg pgName} 2>&1 || true)
+            if [ "$pg_state" = "true" ]; then
+              echo "Dumping PostgreSQL container: ${pgName}..."
+              as_user ${pkgs.podman}/bin/podman exec ${escapeShellArg pgName} pg_dumpall -U ${escapeShellArg pgUser} | ${pkgs.gzip}/bin/gzip -9 > ${escapeShellArg "${safeDumpDir}/${safePrefix}_postgres_${pgName}.sql.gz"}
+            elif [ "$pg_state" = "false" ]; then
+              echo "WARNING: PostgreSQL container ${pgName} not running; no dump created" >&2
+            else
+              # Surfaces podman/runtime errors (e.g. missing /run/user/UID) instead of reporting "not running"
+              echo "WARNING: could not inspect PostgreSQL container ${pgName}: $pg_state" >&2
             fi
           '')
           dbs.postgresContainers}
 
-        ${concatMapStringsSep "\n" (db: ''
-            for f in ${db.path}; do
-              if [ -f "$f" ]; then
-                echo "Dumping SQLite database: $f..."
-                ${pkgs.sqlite}/bin/sqlite3 -cmd ".timeout 10000" "$f" ".backup '${dumpDir}/${filePrefix}_sqlite_${db.name}_$(basename "$f")'"
+        ${concatMapStringsSep "\n" (db: let
+            dbName = assertIdentifier "sqlite container name" db.name;
+            dbPath = assertDbPath db.path;
+            # Literal directory before the first glob char; resolved paths must stay inside it
+            dbRoot = dirOf (builtins.head (builtins.split "[*?[]" dbPath));
+          in ''
+            (
+              # Expand globs safely with nullglob + empty IFS to avoid word-splitting
+              shopt -s nullglob
+              IFS=""
+              pattern=${escapeShellArg dbPath}
+              matches=($pattern)
+              if [ ''${#matches[@]} -eq 0 ]; then
+                exit 0
               fi
-            done
+              root=$(${pkgs.coreutils}/bin/readlink -f -- ${escapeShellArg dbRoot})
+              for f in "''${matches[@]}"; do
+                # Root must not follow container-user-controlled symlinks (file or parent dir) out of the data dir
+                real=$(${pkgs.coreutils}/bin/readlink -f -- "$f" || true)
+                case "$real" in
+                  "''${root%/}"/*) ;;
+                  *)
+                    echo "WARNING: skipping SQLite path resolving outside $root (or broken symlink): $f" >&2
+                    continue
+                    ;;
+                esac
+                if [ -f "$real" ]; then
+                  echo "Dumping SQLite database: $f..."
+                  # Sanitize basename: it is embedded in sqlite3 dot-command quotes
+                  base=$(printf '%s' "$(${pkgs.coreutils}/bin/basename -- "$f")" | ${pkgs.coreutils}/bin/tr -c 'A-Za-z0-9_.-' '_')
+                  out_prefix=${escapeShellArg "${safeDumpDir}/${safePrefix}_sqlite_${dbName}_"}
+                  out_file="$out_prefix$base"
+                  # Same basename from different globbed directories must not overwrite each other
+                  n=1
+                  while [ -e "$out_file" ]; do
+                    out_file="''${out_prefix}''${n}_''${base}"
+                    n=$((n + 1))
+                  done
+                  ${pkgs.sqlite}/bin/sqlite3 -cmd ".timeout 10000" "$real" ".backup '$out_file'"
+                fi
+              done
+            )
           '')
           dbs.sqliteDatabases}
       '';
-    in {
-      inherit hasDumps dumpDir filePrefix;
-      paths = optional hasDumps dumpDir;
-      readWritePaths = optional hasDumps dumpDir;
-      preHook = optionalString hasDumps "${dumpScript}";
-      postHook = optionalString hasDumps "rm -f '${dumpDir}/${filePrefix}_'*";
-    };
+    in
+      # Force argument validation even if no dumps are configured
+      builtins.deepSeq [safeUser safePrefix safeDumpDir] {
+        inherit hasDumps;
+        dumpDir = safeDumpDir;
+        filePrefix = safePrefix;
+        paths = optional hasDumps safeDumpDir;
+        readWritePaths = optional hasDumps safeDumpDir;
+        preHook = optionalString hasDumps "${dumpScript}";
+        postHook = optionalString hasDumps "rm -f ${escapeShellArg "${safeDumpDir}/${safePrefix}_"}*";
+      };
 
     # Generates a generic ntfy notification script for batch jobs, systemd services, or hooks
     mkJobNotify = {
