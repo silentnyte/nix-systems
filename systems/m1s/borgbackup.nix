@@ -46,12 +46,6 @@
     inherit (dbHooks) readWritePaths;
   };
 in {
-  warnings = lib.optional (
-    (config.home-manager.users.vops.hmModules.hmDbBackup.enable or false)
-    && (config.services.borgbackup.jobs != {})
-    && dbHooks.hasDumps
-  ) "Host '${config.networking.hostName}': Both hmDbBackup and services.borgbackup.jobs are enabled with active database dumps. Both will write dumps to '${systemInfo.persistBackupDir}/dumps' (using 'hm_' and 'borg_' prefixes). Consider keeping only one enabled to avoid duplicate dump overhead.";
-
   services.borgbackup.jobs = {
     local =
       base
@@ -63,12 +57,16 @@ in {
           ${dbHooks.postHook}
         '';
       };
-    remote =
+    remote = let
+      remoteHost = systemsConfig.nixos-pveVM.hostIP;
+      # Pin nixos-pveVM's SSH host key to prevent TOFU MITM on remote Borg backups
+      knownHostsFile = pkgs.writeText "borg-known-hosts" "${remoteHost} ${systemsConfig.nixos-pveVM.sshPublicKey}\n";
+    in
       base
       // {
-        repo = "borg@${systemsConfig.nixos-pveVM.hostIP}:.";
+        repo = "borg@${remoteHost}:.";
         environment = {
-          BORG_RSH = "ssh -i ${config.sops.secrets."borg-m1s/id_ed25519".path} -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4";
+          BORG_RSH = "ssh -i ${config.sops.secrets."borg-m1s/id_ed25519".path} -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${knownHostsFile} -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4";
           # BORG_RELOCATED_REPO_ACCESS_IS_OK = "yes";
         };
         startAt = "02:00";
