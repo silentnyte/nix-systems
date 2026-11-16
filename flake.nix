@@ -95,13 +95,19 @@
       lib ? mkLib sysPackages.${systemInfo.system},
     }: let
       systemConfig = ./systems/${systemInfo.systemName}/configuration.nix;
+      # Only directory/LLDAP hosts need all users; other hosts receive only their assigned OS users.
+      allUsersHosts = ["m1s"];
+      hostUsersInfo =
+        if builtins.elem systemInfo.systemName allUsersHosts
+        then usersInfo
+        else lib.filterAttrs (name: _: builtins.elem name systemInfo.users) usersInfo;
       userConfigs = lib.genAttrs systemInfo.users (
         username: {
           home.username = lib.mkForce username;
           home.homeDirectory = lib.mkForce "${systemInfo.homeRootDir}/${username}";
           imports = [./systems/${systemInfo.systemName}/home-${username}.nix];
           # Pass user metadata directly into the module scope
-          _module.args.hmUser = usersInfo.${username};
+          _module.args.hmUser = hostUsersInfo.${username};
         }
       );
     in
@@ -112,9 +118,9 @@
             outputs
             lib
             systemInfo
-            usersInfo
             systemsConfig
             ;
+          usersInfo = hostUsersInfo;
         };
         modules =
           [
@@ -141,9 +147,9 @@
                   outputs
                   lib
                   systemInfo
-                  usersInfo
                   systemsConfig
                   ;
+                usersInfo = hostUsersInfo;
                 unstable = inputs.nixpkgs-unstable.legacyPackages.${systemInfo.system};
               };
               home-manager.users = userConfigs;
