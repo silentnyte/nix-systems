@@ -26,6 +26,10 @@
       url = "github:nix-community/home-manager/release-26.05";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    antigravity-nix = {
+      url = "github:jacopone/antigravity-nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     nix-quadlet-stacks = {
       # url = "github:silentnyte/nix-quadlet-stacks";
       url = "path:/persist/storage/nix-platform/nix-quadlet-stacks";
