@@ -1,5 +1,26 @@
 {
   "nodes": {
+    "antigravity-nix": {
+      "inputs": {
+        "flake-utils": "flake-utils",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1794640175,
+        "narHash": "sha256-8M1zCfd5/Lo4RG8U/d9vdF+LFUrOC9WG56olGTU/DNk=",
+        "owner": "jacopone",
+        "repo": "antigravity-nix",
+        "rev": "6d55867d1411beb4dcfb74b5e15bad3a5843ac8d",
+        "type": "github"
+      },
+      "original": {
+        "owner": "jacopone",
+        "repo": "antigravity-nix",
+        "type": "github"
+      }
+    },
     "disko": {
       "inputs": {
         "nixpkgs": [
@@ -71,6 +92,24 @@
         "type": "github"
       }
     },
+    "flake-utils": {
+      "inputs": {
+        "systems": "systems"
+      },
+      "locked": {
+        "lastModified": 1731533236,
+        "narHash": "sha256-l0KFg5HjrsfsO/JpG+r7fRrqm12kzFHyUHqHCVpMMbI=",
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "rev": "11707dc2f618dd54ca8739b309ec4fc024de578b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "type": "github"
+      }
+    },
     "hm-modules": {
       "inputs": {
         "home-manager": [
@@ -88,8 +127,8 @@
         ]
       },
       "locked": {
-        "lastModified": 1794796966,
-        "narHash": "sha256-4kJ/0u3A7OxshhMPjyoqD5Gj6bpJjS3XWBmo7XQcZP4=",
+        "lastModified": 1794836117,
+        "narHash": "sha256-JqTxUA2LHmbfn0TORjpX5WB5MofZwRry7mjwE6Ae74A=",
         "path": "/persist/storage/nix-platform/hm-modules",
         "type": "path"
       },
@@ -160,8 +199,8 @@
     "nix-private": {
       "flake": false,
       "locked": {
-        "lastModified": 1794796966,
-        "narHash": "sha256-FFG3KxvRrTqQJsiPsnqtWSpBHyAXImP91EGdlRrOPvE=",
+        "lastModified": 1794836117,
+        "narHash": "sha256-f4enJaU9qNiuPTlPHasjp00WdcFl23dHpIiV1uQ0azk=",
         "path": "/persist/storage/nix-platform/nix-private",
         "type": "path"
       },
@@ -183,8 +222,8 @@
         ]
       },
       "locked": {
-        "lastModified": 1794796966,
-        "narHash": "sha256-l0OhGspfPwWKSYppvriJnGpSPP5FDh9rwhmg3Vpx1cg=",
+        "lastModified": 1794836117,
+        "narHash": "sha256-6gdzsaaaLdZBZAVqXq+b+yRwlYZavvsDRddqlzXWb8s=",
         "path": "/persist/storage/nix-platform/nix-quadlet-stacks",
         "type": "path"
       },
@@ -208,8 +247,8 @@
         ]
       },
       "locked": {
-        "lastModified": 1794796966,
-        "narHash": "sha256-ALtuAZ3wNffKdQ5NeEQH0mIRXGMlEoRsRBBSItifPIA=",
+        "lastModified": 1794836117,
+        "narHash": "sha256-g0BbmcAF+i098Hxr6Ks+pAJej6gsPh3u+f/Zp4tJvJg=",
         "path": "/persist/storage/nix-platform/nix-system-modules",
         "type": "path"
       },
@@ -345,6 +384,7 @@
     },
     "root": {
       "inputs": {
+        "antigravity-nix": "antigravity-nix",
         "hm-modules": "hm-modules",
         "home-manager": "home-manager",
         "impermanence": "impermanence",
@@ -376,6 +416,21 @@
         "owner": "Mic92",
         "repo": "sops-nix",
         "rev": "13616fff713a9f94055c66f15687ebdc17a335df",
+        "type": "github"
+      }
+    },
+    "systems": {
+      "locked": {
+        "lastModified": 1681028828,
+        "narHash": "sha256-Vy1rq5AaRuLzOxct8nz4T6wlgyUR7zLU309k9mBC768=",
+        "owner": "nix-systems",
+        "repo": "default",
+        "rev": "da67096a3b9bf56a91d16901293e51ba5b49a27e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-systems",
+        "repo": "default",
         "type": "github"
       }
     }

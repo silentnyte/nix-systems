@@ -16,10 +16,9 @@
     inherit pkgs config systemInfo;
     defaultService = "BorgBackup";
     defaultTag = "backup";
+    # Route through local Traefik (ntfy-edge) so X-Proxy-Signature is attached without hitting public DNS/Cloudflare
     extraResolveScript = ''
-      M1S_IP=$(${pkgs.glibc.getent}/bin/getent hosts "${lib.toLower systemsConfig.m1s.hostName}.ts.${systemInfo.domain}" | ${pkgs.gawk}/bin/awk '{print $1}' || true)
-      M1S_IP="''${M1S_IP:-${systemsConfig.m1s.tsIP}}"
-      RESOLVE_ARG=(--resolve "ntfy.${systemInfo.domain}:443:$M1S_IP")
+      RESOLVE_ARG=(--resolve "ntfy.${systemInfo.domain}:443:127.0.0.1")
     '';
   };
 
