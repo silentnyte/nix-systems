@@ -30,14 +30,6 @@ in {
   # CONFIG: Safety Assertion for Domain Conflicts
   inherit (remoteDnsConfig) assertions;
 
-  # Safety Assertion for LDAP Groups
-  # assertions = [
-  #   (lib.myLib.assertLldapGroups {
-  #     users = config.hmStacks.lldap.bootstrap.users;
-  #     groups = config.hmStacks.lldap.bootstrap.groups;
-  #   })
-  # ];
-
   # CONFIG: Home-Manager Quadlet-Nix Stacks Configuration
   hmStacks = {
     common = {
@@ -201,7 +193,7 @@ in {
       enable = true;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
       extraDynamicConfig = import "${inputs.nix-private}/systems/m1s/extraDynamicConfig.nix" {inherit lib systemInfo;};
-      # extraDynamicConfig = outputs.nixosConfigurations.nixos-vps.config."home-manager".users.vops.hmStacks.traefik.dynamicConfigExport;
+      # extraDynamicConfig = outputs.nixosConfigurations.vps.config."home-manager".users.vops.hmStacks.traefik.dynamicConfigExport;
       proxyValidation = {
         enable = true;
         secret = config.sops.secrets."traefik/edge_proxy_signature".path;
