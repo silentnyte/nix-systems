@@ -42,6 +42,8 @@ with lib; {
       };
     };
 
+    resolved.settings.Resolve.MulticastDNS = mkDefault "no";
+
     openssh = {
       enable = mkDefault true;
       settings = {
