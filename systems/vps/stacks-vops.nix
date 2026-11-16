@@ -48,8 +48,6 @@
           "172.16.0.0/12"
           "100.64.0.0/10"
           "fd7a:115c:a1e0::/48"
-          "${systemInfo.ipv4Prefix}.0.0/16"
-          "${systemInfo.ulaPrefix}::/48"
         ];
       };
       agentUsername = config.sops.secrets."crowdsec/agent_username".path;
