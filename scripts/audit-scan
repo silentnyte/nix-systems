@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Static inventory and hygiene scanner for the nix-platform multi-repo workspace."""
+
+import argparse
+import glob
+import json
+import os
+import re
+
+STD_OPTS = {"enable", "settings", "adminUser", "grafanaDashboards", "openobserveDashboards"}
+REPOS = [
+    ("hmStacks", "nix-quadlet-stacks/quadlet-stacks"),
+    ("nsModules", "nix-system-modules/modules"),
+    ("hmModules", "hm-modules/modules"),
+]
+EXCLUDED_COMMENT_DIRS = ("/template/", "Template/", "/_archive/", "/_examples/", "/_plans/", "/_tarowRef/")
+
+
+def strip_comments(text: str) -> str:
+    return re.sub(r"#.*", "", text)
+
+
+def extract_blocks(text: str, key: str) -> list[str]:
+    out = []
+    for match in re.finditer(rf"\b{re.escape(key)}\s*=\s*\{{", text):
+        idx, depth = match.end(), 1
+        while idx < len(text) and depth > 0:
+            if text[idx] == "{":
+                depth += 1
+            elif text[idx] == "}":
+                depth -= 1
+            idx += 1
+        out.append(text[match.end() : idx - 1])
+    return out
+
+
+def strip_submodules(text: str) -> str:
+    out, pos = [], 0
+    for match in re.finditer(r"\btypes\.submodule\b\s*[\(\{]", text):
+        if match.start() < pos:
+            continue
+        out.append(text[pos : match.start()])
+        out.append("types.submodule")
+        idx = match.end()
+        open_ch = text[idx - 1]
+        close_ch = ")" if open_ch == "(" else "}"
+        depth = 1
+        while idx < len(text) and depth > 0:
+            if text[idx] == open_ch:
+                depth += 1
+            elif text[idx] == close_ch:
+                depth -= 1
+            idx += 1
+        pos = idx
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def collect_consumer_files(root: str) -> list[str]:
+    return sorted(
+        glob.glob(f"{root}/nix-system-config/systems/**/*.nix", recursive=True)
+        + glob.glob(f"{root}/nix-system-config/modules/**/*.nix", recursive=True)
+    )
+
+
+def scan_inventory(root: str, host_files: list[str]) -> None:
+    print("=== FLAKE LOCKS ===")
+    for lf in sorted(glob.glob(f"{root}/*/flake.lock")):
+        repo = os.path.basename(os.path.dirname(lf))
+        nodes = json.load(open(lf)).get("nodes", {})
+        revs = {
+            k: nodes[k]["locked"].get("rev", "?")[:10]
+            for k in ("nixpkgs", "home-manager", "quadlet-nix", "sops-nix", "disko")
+            if k in nodes and "locked" in nodes[k]
+        }
+        print(f"{repo}: {revs}")
+
+    print("=== CONSUMER COUNTS (BLOCK-AWARE) ===")
+    host_texts = [strip_comments(open(hf).read()) for hf in host_files]
+    for ns_prefix, rel_base in REPOS:
+        dirs = glob.glob(f"{root}/{rel_base}/*/default.nix")
+        names = sorted(os.path.basename(os.path.dirname(p)) for p in dirs if "template" not in p.lower())
+        counts = {n: 0 for n in names}
+        for txt in host_texts:
+            blks = "\n".join(extract_blocks(txt, ns_prefix))
+            for n in names:
+                if re.search(rf"\b{ns_prefix}\.{re.escape(n)}\b", txt) or re.search(
+                    rf"(?m)^\s*{re.escape(n)}\s*(\.|\{{|=)", blks
+                ):
+                    counts[n] += 1
+        zero = [n for n, c in counts.items() if c == 0]
+        print(f"{ns_prefix}: total={len(names)} zero_consumers={zero}")
+
+    print("=== *File OPTIONS & SURFACE FLAGS ===")
+    for _, rel_base in REPOS:
+        sops_files, cfg_files, flags = [], [], 0
+        for f in sorted(glob.glob(f"{root}/{rel_base}/**/*.nix", recursive=True)):
+            if "template" in f.lower():
+                continue
+            txt = open(f).read()
+            flags += len(re.findall(r"\b(readOnly|visible|internal)\s*=", txt))
+            for m in re.finditer(r"\b([A-Za-z0-9_]+File)\s*=\s*mkOption\b", txt):
+                rel = f"{os.path.relpath(f, root)}:{m.group(1)}"
+                (cfg_files if m.group(1).startswith("settings") else sops_files).append(rel)
+        print(f"{rel_base}: surface_flags={flags} secret_File={sops_files} settings_File={len(cfg_files)}")
+
+
+def scan_links(root: str) -> None:
+    print("=== BROKEN MARKDOWN LINKS ===")
+    md_files = [
+        p
+        for p in glob.glob(f"{root}/**/*.md", recursive=True)
+        if not any(x in p for x in ("/_archive/", "/_review-", "/_plans/", "/.git/"))
+    ]
+    broken = []
+    for md in md_files:
+        txt = re.sub(r"```.*?```", "", open(md).read(), flags=re.S)
+        for m in re.finditer(r"\[[^\]]+\]\(([^)#\s]+)(?:#[^)]*)?\)", txt):
+            tgt = m.group(1)
+            if re.match(r"^[a-z]+:", tgt):
+                continue
+            resolved = tgt if tgt.startswith("/") else os.path.normpath(os.path.join(os.path.dirname(md), tgt))
+            if not os.path.exists(resolved):
+                broken.append((os.path.relpath(md, root), tgt))
+    print(f"checked_md={len(md_files)} broken_links={len(broken)} {broken}")
+
+
+def scan_options(root: str, consumer_files: list[str]) -> None:
+    print("=== PER-OPTION USAGE & BLOAT ===")
+    consumer_txt = "\n".join(strip_comments(open(f).read()) for f in consumer_files)
+    hub_mod_txt = "\n".join(
+        strip_comments(open(f).read())
+        for f in glob.glob(f"{root}/nix-system-config/modules/**/*.nix", recursive=True)
+    )
+    all_leaf = [
+        f
+        for _, rel_base in REPOS
+        for f in glob.glob(f"{root}/{rel_base}/**/*.nix", recursive=True)
+        if "template" not in f.lower() and not f.endswith("-ext.nix")
+    ]
+    leaf_txt_map = {f: strip_comments(open(f).read()) for f in all_leaf}
+    unreferenced = []
+
+    for ns_prefix, rel_base in REPOS:
+        findings = []
+        for d in sorted(glob.glob(f"{root}/{rel_base}/*/")):
+            mod = os.path.basename(d.rstrip("/"))
+            if "template" in mod.lower():
+                continue
+            mod_files = [f for f in all_leaf if f.startswith(d)]
+            if not mod_files:
+                continue
+            mod_full_txt = "\n".join(leaf_txt_map[f] for f in mod_files)
+            peer_txt = hub_mod_txt + "\n" + "\n".join(t for f, t in leaf_txt_map.items() if not f.startswith(d))
+            other_txt = consumer_txt + "\n" + peer_txt
+            is_enabled_mod = bool(re.search(rf"\b{re.escape(mod)}\b", consumer_txt))
+            custom_opts, unused_custom = [], []
+            for f in mod_files:
+                t = leaf_txt_map[f]
+                opt_idx = t.find(f"options.{ns_prefix}")
+                if opt_idx == -1:
+                    continue
+                head = t[opt_idx:]
+                cfg_m = re.search(r"(?m)^\s*config\s*=", head)
+                opt_sec = strip_submodules(head[: cfg_m.start()] if cfg_m else head)
+                for m in re.finditer(r"(?m)^\s*([A-Za-z0-9_-]+)\s*=\s*mk(?:Enable|Settings)?Option\b", opt_sec):
+                    opt = m.group(1)
+                    if opt in STD_OPTS or opt.startswith("imageVersion"):
+                        continue
+                    if len(re.findall(rf"\b{re.escape(opt)}\b", mod_full_txt)) <= 1 and not re.search(
+                        rf"\b{re.escape(opt)}\b", peer_txt
+                    ):
+                        unreferenced.append(f"{os.path.relpath(f, root)}: {opt}")
+                    if is_enabled_mod:
+                        custom_opts.append(opt)
+                        if not re.search(rf"\b{re.escape(opt)}\b", other_txt):
+                            unused_custom.append(opt)
+            if is_enabled_mod and (len(custom_opts) >= 8 or len(unused_custom) >= 4):
+                findings.append((len(unused_custom), len(custom_opts), mod, unused_custom))
+        findings.sort(reverse=True)
+        print(f"[{ns_prefix}]")
+        for u, tot, mod, ulist in findings:
+            print(f"  {mod}: custom={tot}, unused={u} {ulist}")
+
+    print("[UNREFERENCED IN OWN/PEER MODULES]")
+    for item in unreferenced:
+        print(f"  {item}")
+
+
+def scan_comments(root: str) -> None:
+    print("=== DEAD COMMENTED NIX BLOCKS (>= 4 lines) ===")
+    for p in sorted(glob.glob(f"{root}/**/*.nix", recursive=True)):
+        if any(x in p for x in EXCLUDED_COMMENT_DIRS):
+            continue
+        run = []
+        for ln, line in enumerate(open(p), 1):
+            s = line.lstrip()
+            if s.startswith("#"):
+                run.append((ln, s))
+            else:
+                if (
+                    len(run) >= 4
+                    and not any(l[1].startswith(("# >", "# ===", "# @", "# Example")) for l in run)
+                    and any(k in l[1] for l in run for k in ("=", "./", ";", "{"))
+                ):
+                    print(f"{os.path.relpath(p, root)}:{run[0][0]}-{run[-1][0]}")
+                run = []
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Static audit scanner for the nix-platform workspace.")
+    parser.add_argument(
+        "--only",
+        nargs="+",
+        default=["all"],
+        choices=["all", "inventory", "links", "options", "comments"],
+        help="Checks to run (default: all).",
+    )
+    parser.add_argument(
+        "--root",
+        default=os.environ.get("PLATFORM_DIR", "/persist/storage/nix-platform"),
+        help="Path to the nix-platform workspace root.",
+    )
+    args = parser.parse_args()
+    selected = {"inventory", "links", "options", "comments"} if "all" in args.only else set(args.only)
+
+    host_files = sorted(glob.glob(f"{args.root}/nix-system-config/systems/**/*.nix", recursive=True))
+    consumer_files = collect_consumer_files(args.root) if "options" in selected else []
+
+    if "inventory" in selected:
+        scan_inventory(args.root, host_files)
+    if "links" in selected:
+        scan_links(args.root)
+    if "options" in selected:
+        scan_options(args.root, consumer_files)
+    if "comments" in selected:
+        scan_comments(args.root)
+
+
+if __name__ == "__main__":
+    main()

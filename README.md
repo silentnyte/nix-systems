@@ -144,3 +144,26 @@ nixos-rebuild switch --flake .#<hostname>
 # Validate syntax and dry-build evaluation before deployment
 nixos-rebuild dry-build --flake .#<hostname>
 ```
+
+---
+
+## Operator Scripts (`scripts/`)
+
+| Script | Purpose |
+| :--- | :--- |
+| [`audit-scan`](scripts/audit-scan) | Static workspace scanner for flake locks, consumer counts, `*File`/surface flags, option bloat/dead options, dead comments, and markdown links (`--only`). |
+| [`gen-docs`](scripts/gen-docs) | Auto-generates module/stack `README.md` docs and syncs leaf `README.md` summary tables. |
+| [`nix-check-all`](scripts/nix-check-all) | Runs `deadnix`, `statix`, and `nix flake check` across all platform repositories. |
+| [`sync-flakes`](scripts/sync-flakes) | Updates `flake.lock` inputs across leaf repositories and the hub (`-l` local, `-f` full). |
+| [`nh-remote`](scripts/nh-remote) | Deploys NixOS configurations to remote hosts via `nh`. |
+| [`gen-services-catalog`](scripts/gen-services-catalog) | Discovers Blocky DNS, Authelia OIDC, LLDAP groups, and dashboard imports across nodes into `services-catalog.nix`. |
+| [`gen-edge-ingress`](scripts/gen-edge-ingress) | Discovers cluster quadlet stacks via `nix eval` to populate edge ingress configuration. |
+| [`deploy-edge-ingress`](scripts/deploy-edge-ingress) | Builds and hot-reloads Traefik `10-edge-ingress.yml` over SSH without a full rebuild. |
+| [`sync-frp-routes`](scripts/sync-frp-routes) | Scrapes remote `frpc` proxy domains via `getRemoteFrpConfig` and hot-reloads `10-frp-routes.yml` over SSH. |
+| [`inspect-container`](scripts/inspect-container) | Audits running rootless Podman/Docker container UIDs, mount ownership, and healthcheck status. |
+| [`inspect-container-image`](scripts/inspect-container-image) | Probes container images for default user, exposed ports, tooling, and Dockerfile `HEALTHCHECK`. |
+| [`export-container-configs`](scripts/export-container-configs) | Exports `/nix/store` config paths mounted in running containers to a destination directory. |
+| [`pod-ps`](scripts/pod-ps) / [`pod-ips`](scripts/pod-ips) / [`pod-traefik`](scripts/pod-traefik) | Inspects running Podman containers, IPs, and Traefik labels on a remote host via SSH. |
+| [`pull-logs`](scripts/pull-logs) / [`parse-logs`](scripts/parse-logs) | Pulls remote host/container `journalctl` logs into `_logs/` and parses/deduplicates errors. |
+| [`grafana-to-o2`](scripts/grafana-to-o2) | Converts Grafana dashboard JSONs into OpenObserve dashboard JSON format. |
+| [`git-pre-commit-privacy`](scripts/git-pre-commit-privacy) / [`install-git-hooks`](scripts/install-git-hooks) | Installs and enforces the pre-commit privacy-leak and secret-key check across all repositories. |
