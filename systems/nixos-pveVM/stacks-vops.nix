@@ -42,7 +42,7 @@ in {
     alertmanager = {
       enable = true;
       ntfy = {
-        tokenFile = config.sops.templates."alertmanager-ntfy-auth.yml".path;
+        token = config.sops.templates."alertmanager-ntfy-auth.yml".path;
       };
     };
 
@@ -63,8 +63,7 @@ in {
       lapiScheme = "https";
       remoteAgent = {
         enable = true;
-        lapiKeyFile = config.sops.secrets."crowdsec/lapi_key".path;
-        # lapiCertFile = ; # TODO(crowdsec): path to TLS cert
+        lapiKey = config.sops.secrets."crowdsec/lapi_key".path;
       };
     };
 

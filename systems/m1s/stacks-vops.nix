@@ -57,8 +57,8 @@ in {
       encryptionKey = config.sops.secrets."authelia/encryption_key".path;
       oidc = {
         enable = true;
-        hmacSecretFile = config.sops.secrets."authelia/oidc_hmac_secret".path;
-        jwksRsaKeyFile = config.sops.secrets."authelia/oidc_rsa_pk".path;
+        hmacSecret = config.sops.secrets."authelia/oidc_hmac_secret".path;
+        jwksRsaKey = config.sops.secrets."authelia/oidc_rsa_pk".path;
         defaultclientSecret = config.sops.secrets."authelia/default_oidc_client_secret".path;
         defaultclientSecretHash = config.sops.secrets."authelia/default_oidc_client_secret_hash".path;
         inherit (remoteAutheliaConfig) clients;
@@ -175,7 +175,6 @@ in {
 
     ntfy = {
       enable = true;
-      ntfyAdminToken = config.sops.secrets."ntfy/ntfy_admin_token".path;
       ntfyAlertToken = config.sops.secrets."ntfy/ntfy_alert_token".path;
       ntfyAuthTokens = config.sops.secrets."ntfy/ntfy_auth_tokens".path;
       ntfyAuthUsers = config.sops.secrets."ntfy/ntfy_auth_users".path;

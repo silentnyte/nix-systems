@@ -59,11 +59,7 @@
     # Required for Antigravity AI / VS Code server (enables nix-ld and auto-fix patching for .antigravity-ide-server)
     nsVscodeServer.enable = true;
 
-    nsTailscale = {
-      enable = true;
-      loginServer = "https://hs.${systemInfo.domain}";
-      trusted = true;
-    };
+    nsTailscale.enable = true;
   };
 
   # Dev environment tools
