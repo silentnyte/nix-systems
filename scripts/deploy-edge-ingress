@@ -17,7 +17,7 @@
 #   1. Resolves proxy host address (prefers <host>.local via mDNS, falls back to system-info.nix)
 #   2. Builds dynamic YAML:
 #      nix build --expr '(builtins.getFlake "$NH_FLAKE").outputs.nixosConfigurations.<host>.config.home-manager.users.vops.hmStacks.traefik.settingsEdgeIngressFile' \
-#        --override-input nix-private "path:$NH_PRIVATE" --no-link --print-out-paths
+#        --override-input nix-private "git+file://$NH_PRIVATE" --no-link --print-out-paths
 #   3. Pushes file over SSH to hot-reload Traefik:
 #      cat <generated-yaml> | ssh admin@<host>.local "sudo tee /persist/storage/home/vops/stacks/config/traefik/conf.d/10-edge-ingress.yml"
 #
@@ -115,7 +115,7 @@ else
   echo "→ Evaluating and building 10-edge-ingress.yml from flake..."
   NIX_EXPR="(builtins.getFlake \"${NH_FLAKE}\").outputs.nixosConfigurations.${HOST}.config.home-manager.users.vops.hmStacks.traefik.settingsEdgeIngressFile"
   if ! CONFIG_OUT=$(nix build --impure --expr "$NIX_EXPR" \
-    --override-input nix-private "path:${NH_PRIVATE}" \
+    --override-input nix-private "git+file://${NH_PRIVATE}" \
     --no-link --print-out-paths); then
     echo "Error: Failed to build settingsEdgeIngressFile from flake for host '${HOST}'."
     echo "Ensure hmStacks.traefik.edgeIngress.enable is true and flake builds cleanly."

@@ -53,8 +53,7 @@
       inputs.quadlet-nix.follows = "quadlet-nix";
     };
     nix-private = {
-      # url = "path:./secrets";
-      url = "path:/persist/storage/nix-platform/nix-private";
+      url = "git+file:///persist/storage/nix-platform/nix-private";
       flake = false;
     };
   };

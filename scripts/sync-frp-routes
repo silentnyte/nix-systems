@@ -14,7 +14,7 @@
 # Underlying commands executed:
 #   1. Resolves proxy host address (prefers <host>.local via mDNS, falls back to system-info.nix)
 #   2. Builds TCP passthrough routes:
-#      nix build --expr '<getRemoteFrpConfig expression>' --override-input nix-private "path:$NH_PRIVATE" --no-link --print-out-paths
+#      nix build --expr '<getRemoteFrpConfig expression>' --override-input nix-private "git+file://$NH_PRIVATE" --no-link --print-out-paths
 #   3. Pushes file over SSH to hot-reload Traefik on proxy host:
 #      cat <generated-yaml> | ssh admin@<host>.local "sudo tee /persist/storage/home/vops/stacks/config/traefik/conf.d/10-frp-routes.yml"
 #
@@ -152,7 +152,7 @@ tcp:
 "
 
 CONFIG_OUT=$(nix build --impure --expr "$NIX_EXPR" \
-  --override-input nix-private "path:${NH_PRIVATE}" \
+  --override-input nix-private "git+file://${NH_PRIVATE}" \
   --no-link --print-out-paths)
 
 if [ -z "$CONFIG_OUT" ] || [ ! -f "$CONFIG_OUT" ]; then
