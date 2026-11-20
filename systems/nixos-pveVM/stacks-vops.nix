@@ -23,6 +23,11 @@ with lib; let
     attr = "openobserveDashboards";
   };
 in {
+  imports = [
+    ./dynacat-pages/m1s.nix
+    ./dynacat-pages/vps.nix
+  ];
+
   # CONFIG: Home-Manager Quadlet-Nix Stacks Configuration
   hmStacks = {
     common = {
