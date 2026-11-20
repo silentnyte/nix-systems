@@ -59,8 +59,8 @@ in {
         enable = true;
         hmacSecret = config.sops.secrets."authelia/oidc_hmac_secret".path;
         jwksRsaKey = config.sops.secrets."authelia/oidc_rsa_pk".path;
-        defaultclientSecret = config.sops.secrets."authelia/default_oidc_client_secret".path;
-        defaultclientSecretHash = config.sops.secrets."authelia/default_oidc_client_secret_hash".path;
+        defaultClientSecret = config.sops.secrets."authelia/default_oidc_client_secret".path;
+        defaultClientSecretHash = config.sops.secrets."authelia/default_oidc_client_secret_hash".path;
         inherit (remoteAutheliaConfig) clients;
       };
       settings = mkDefault remoteAutheliaConfig.settings;
