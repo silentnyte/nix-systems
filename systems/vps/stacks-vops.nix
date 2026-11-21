@@ -81,6 +81,7 @@
 
     traefik = {
       enable = true;
+      acmeChallenge = "dns";
       edgeIngress = {
         enable = true;
         proxyAuth = {
