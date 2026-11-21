@@ -95,7 +95,7 @@ if [ "$MODE" = "full" ]; then
         echo -e "${YELLOW}Warning: Working tree in $d has uncommitted changes.${NC}"
       fi
     fi
-    (cd "$PLATFORM_DIR/$d" && nix flake update)
+    nix flake update --flake "path:$PLATFORM_DIR/$d"
   done
 else
   echo ""
@@ -121,7 +121,7 @@ if [ -d "$PLATFORM_DIR/nix-private" ]; then
   HUB_INPUTS+=(nix-private)
 fi
 
-(cd "$PLATFORM_DIR/$HUB_DIR" && nix flake update "${HUB_INPUTS[@]}")
+nix flake update --flake "path:$PLATFORM_DIR/$HUB_DIR" "${HUB_INPUTS[@]}"
 
 echo ""
 echo -e "${GREEN}All flake locks synchronized successfully.${NC}"
