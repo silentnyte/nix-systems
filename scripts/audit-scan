@@ -56,11 +56,14 @@ def strip_submodules(text: str) -> str:
     return "".join(out)
 
 
-def collect_consumer_files(root: str) -> list[str]:
-    return sorted(
+def collect_consumer_files(root: str, include_modules: bool = True) -> list[str]:
+    files = (
         glob.glob(f"{root}/nix-system-config/systems/**/*.nix", recursive=True)
-        + glob.glob(f"{root}/nix-system-config/modules/**/*.nix", recursive=True)
+        + glob.glob(f"{root}/nix-system-config/home/**/*.nix", recursive=True)
     )
+    if include_modules:
+        files += glob.glob(f"{root}/nix-system-config/modules/**/*.nix", recursive=True)
+    return sorted(files)
 
 
 def scan_inventory(root: str, host_files: list[str]) -> None:
@@ -107,11 +110,17 @@ def scan_inventory(root: str, host_files: list[str]) -> None:
 
 def scan_links(root: str) -> None:
     print("=== BROKEN MARKDOWN LINKS ===")
-    md_files = [
-        p
-        for p in glob.glob(f"{root}/**/*.md", recursive=True)
-        if not any(x in p for x in ("/_archive/", "/_review-", "/_plans/", "/.git/"))
-    ]
+    # glob(..., recursive=True) skips dot-directories, so include .agents/**/*.md explicitly
+    md_files = sorted(
+        {
+            p
+            for p in (
+                glob.glob(f"{root}/**/*.md", recursive=True)
+                + glob.glob(f"{root}/.agents/**/*.md", recursive=True)
+            )
+            if not any(x in p for x in ("/_archive/", "/_examples/", "/_plans/", "/_review-", "/_tarowRef/", "/.git/"))
+        }
+    )
     broken = []
     for md in md_files:
         txt = re.sub(r"```.*?```", "", open(md).read(), flags=re.S)
@@ -224,8 +233,8 @@ def main() -> None:
     args = parser.parse_args()
     selected = {"inventory", "links", "options", "comments"} if "all" in args.only else set(args.only)
 
-    host_files = sorted(glob.glob(f"{args.root}/nix-system-config/systems/**/*.nix", recursive=True))
-    consumer_files = collect_consumer_files(args.root) if "options" in selected else []
+    host_files = collect_consumer_files(args.root, include_modules=False)
+    consumer_files = collect_consumer_files(args.root, include_modules=True) if "options" in selected else []
 
     if "inventory" in selected:
         scan_inventory(args.root, host_files)
