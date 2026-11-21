@@ -13,7 +13,7 @@
 # Underlying command executed:
 #   nh os <action> -H <hostname> \
 #     --target-host "admin@<hostname>.local" \
-#     --elevation-strategy auto \
+#     --elevation-strategy passwordless \
 #     -- --override-input nix-private "git+file://$NH_PRIVATE" [extra-args...]
 #
 # (Note: Targets <hostname>.local if reachable via mDNS, or resolves via system-info.nix)
@@ -80,5 +80,5 @@ for arg in "$@"; do
 done
 
 # Execute nh os
-exec nh os "$ACTION" -H "$HOST" --target-host "admin@$TARGET_HOST" --elevation-strategy auto -- --override-input nix-private "git+file://$NH_PRIVATE" "${EXTRA_ARGS[@]}"
+exec nh os "$ACTION" -H "$HOST" --target-host "admin@$TARGET_HOST" --elevation-strategy passwordless -- --override-input nix-private "git+file://$NH_PRIVATE" "${EXTRA_ARGS[@]}"
 
