@@ -36,7 +36,6 @@
     "apps-vops/apps-iot.yaml"
     "apps-vops/apps-observe.yaml"
     "apps-vops/oidc-observe.yaml"
-    "apps-vops/apps-test.yaml"
   ];
 
   # CONFIG: Enable NixOS System Modules

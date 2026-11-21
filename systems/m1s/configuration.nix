@@ -67,6 +67,7 @@
 
     "apps-vops/oidc-apps.yaml"
     "apps-vops/oidc-auth.yaml"
+    "apps-vops/oidc-default.yaml"
     "apps-vops/oidc-edge.yaml"
     "apps-vops/oidc-observe.yaml"
 

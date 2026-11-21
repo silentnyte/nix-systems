@@ -10,13 +10,11 @@ with lib; let
 
   secretsDir = "${inputs.nix-private}/secrets";
   commonAppsFile = "${secretsDir}/apps-vops/apps-common.yaml";
-  oidcDefaultFile = "${secretsDir}/apps-vops/oidc-default.yaml";
   rootSecretsFile = "${secretsDir}/systems-root/system-${systemInfo.systemName}.yaml";
   vopsHostSecretsFile = "${secretsDir}/apps-vops/apps-${systemInfo.systemName}.yaml";
 
   sopsFiles = unique (
     optional (pathExists commonAppsFile) commonAppsFile
-    ++ optional (pathExists oidcDefaultFile) oidcDefaultFile
     ++ optional (pathExists rootSecretsFile) rootSecretsFile
     ++ optional (pathExists vopsHostSecretsFile) vopsHostSecretsFile
     ++ map (f: "${secretsDir}/${f}") cfg.sopsFiles
