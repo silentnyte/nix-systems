@@ -46,10 +46,12 @@ with lib; {
 
     openssh = {
       enable = mkDefault true;
+      # Declarative keys only — disallow user-writable ~/.ssh/authorized_keys*
+      authorizedKeysInHomedir = mkDefault false;
       settings = {
         PermitRootLogin = mkDefault "no";
         PasswordAuthentication = mkDefault false;
-        AuthorizedKeysFile = mkDefault ".ssh/authorized_keys .ssh/authorized_keys2 /etc/ssh/authorized_keys.d/%u";
+        AuthorizedKeysFile = mkDefault "/etc/ssh/authorized_keys.d/%u";
       };
     };
 
