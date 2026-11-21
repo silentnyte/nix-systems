@@ -6,10 +6,11 @@
 #   sync-flakes [OPTIONS]
 #
 # Options:
-#   -l, --local    Local sync (default): update hub lock for leaf repositories
-#                  without querying GitHub for upstream updates in leaf flakes.
-#   -f, --full     Full sync: update upstream flake dependencies from GitHub
-#                  in all leaf repositories before updating the hub lock.
+#   -l, --local    Local sync (default): pin shared leaf inputs (nixpkgs, nixpkgs-unstable,
+#                  home-manager, quadlet-nix) to match the hub lockfile, then update the
+#                  hub lock for leaf repositories without querying GitHub.
+#   -f, --full     Full sync: update all hub and leaf upstream inputs from GitHub, then
+#                  align shared leaf inputs to the hub lockfile before re-locking leaves.
 #   -h, --help     Show this help message.
 #
 # Examples:
@@ -35,10 +36,10 @@ Synchronize flake inputs across leaf repositories and update the hub lockfile.
 By default, performs a local sync without querying GitHub for upstream updates.
 
 Options:
-  -l, --local    Local sync (default): update hub lock for leaf repositories
-                 without querying GitHub for upstream updates in leaf flakes.
-  -f, --full     Full sync: update upstream flake dependencies from GitHub
-                 in all leaf repositories before updating the hub lock.
+  -l, --local    Local sync (default): align shared leaf inputs to the hub lockfile
+                 and update the hub lock for leaf repositories without hitting GitHub.
+  -f, --full     Full sync: fetch upstream updates from GitHub for hub and leaves,
+                 then align shared leaf inputs to the hub lockfile.
   -h, --help     Show this help message.
 
 Environment overrides:
@@ -78,6 +79,49 @@ done
 PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
 LEAF_DIRS=(hm-modules nix-system-modules nix-quadlet-stacks)
 HUB_DIR="nix-system-config"
+SHARED_INPUTS=(nixpkgs nixpkgs-unstable home-manager quadlet-nix)
+
+if ! command -v jq >/dev/null 2>&1; then
+  echo -e "${RED}Error: jq is required to synchronize shared flake inputs.${NC}" >&2
+  exit 1
+fi
+
+# Align shared upstream inputs in each leaf flake.lock with the hub's locked revisions
+sync_leaf_shared_inputs() {
+  local hub_lock="$PLATFORM_DIR/$HUB_DIR/flake.lock"
+  for d in "${LEAF_DIRS[@]}"; do
+    local leaf_lock="$PLATFORM_DIR/$d/flake.lock"
+    [ -f "$leaf_lock" ] || continue
+
+    local override_args=()
+    for inp in "${SHARED_INPUTS[@]}"; do
+      # Only sync inputs declared at the leaf's root
+      local leaf_node
+      leaf_node=$(jq -r --arg k "$inp" '.nodes.root.inputs[$k] | select(type == "string") // empty' "$leaf_lock")
+      [ -n "$leaf_node" ] || continue
+
+      local hub_spec leaf_rev hub_rev
+      hub_spec=$(jq -r --arg k "$inp" '
+        .nodes.root.inputs[$k] as $n |
+        .nodes[$n].locked |
+        select(.type == "github") |
+        "\(.owner)/\(.repo)/\(.rev)"
+      ' "$hub_lock")
+      [ -n "$hub_spec" ] || continue
+
+      hub_rev="${hub_spec##*/}"
+      leaf_rev=$(jq -r --arg n "$leaf_node" '.nodes[$n].locked.rev // empty' "$leaf_lock")
+      if [ "$leaf_rev" != "$hub_rev" ]; then
+        override_args+=(--override-input "$inp" "github:$hub_spec")
+      fi
+    done
+
+    if [ ${#override_args[@]} -gt 0 ]; then
+      echo "--- Aligning shared inputs in $d to match $HUB_DIR ---"
+      nix flake lock "path:$PLATFORM_DIR/$d" "${override_args[@]}"
+    fi
+  done
+}
 
 # Ensure pre-commit hooks are installed across all repos
 if [ -x "$PLATFORM_DIR/nix-system-config/scripts/install-git-hooks" ]; then
@@ -85,6 +129,10 @@ if [ -x "$PLATFORM_DIR/nix-system-config/scripts/install-git-hooks" ]; then
 fi
 
 if [ "$MODE" = "full" ]; then
+  echo ""
+  echo -e "${BLUE}=== Updating hub upstream inputs from GitHub ($HUB_DIR) ===${NC}"
+  nix flake update --flake "path:$PLATFORM_DIR/$HUB_DIR"
+
   echo ""
   echo -e "${BLUE}=== Synchronizing leaf flake locks (full sync: updating from GitHub) ===${NC}"
   for d in "${LEAF_DIRS[@]}"; do
@@ -108,6 +156,10 @@ else
     fi
   done
 fi
+
+echo ""
+echo -e "${BLUE}=== Aligning shared leaf inputs to hub lockfile ===${NC}"
+sync_leaf_shared_inputs
 
 echo ""
 echo -e "${BLUE}=== Updating hub flake lock (nix-system-config) ===${NC}"
