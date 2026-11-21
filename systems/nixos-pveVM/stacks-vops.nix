@@ -202,7 +202,7 @@ in {
         secret = config.sops.secrets."traefik/edge_proxy_signature".path;
         edgeIP = systemsConfig.vps.tsIP;
         services = myLib.getEdgeValidationServices {
-          inherit outputs systemInfo;
+          inherit systemInfo;
         };
         mtls = {
           enable = true;

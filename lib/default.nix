@@ -211,14 +211,14 @@ lib: pkgs: {
       domains = allDomains;
     };
 
-    # Retrieve active edge ingress services targeting the current host from an edge host (default "vps")
+    # Retrieve active edge ingress services targeting the current host from edgeHost's declarative edge-ingress.nix
+    # Avoids triggering a full NixOS/HM evaluation of the edge host
     getEdgeValidationServices = {
-      outputs,
       systemInfo,
       edgeHost ? "vps",
     }: let
-      edgeHM = outputs.nixosConfigurations.${edgeHost}.config.home-manager.users.vops;
-      edgeServices = edgeHM.hmStacks.traefik.edgeIngress.services or {};
+      edgeIngressCfg = import ../systems/${edgeHost}/edge-ingress.nix {};
+      edgeServices = edgeIngressCfg.hmStacks.traefik.edgeIngress.services or {};
       hostServices =
         filterAttrs (
           _name: svc:
@@ -227,8 +227,9 @@ lib: pkgs: {
         edgeServices;
     in
       mapAttrs (
-        _name: svc: {
-          inherit (svc) subdomain extraRule;
+        name: svc: {
+          subdomain = svc.subdomain or name;
+          extraRule = svc.extraRule or null;
         }
       )
       hostServices;
