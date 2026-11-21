@@ -20,6 +20,7 @@
 
   # CONFIG: Sops Secret Files
   modules.sops.sopsFiles = [
+    "apps-vops/apps-internal.yaml"
     "apps-vops/apps-edge.yaml"
     "apps-vops/oidc-edge.yaml"
   ];
@@ -63,8 +64,10 @@
     resolvconf.extraOptions = ["timeout:2"];
 
     # CONFIG: NixOS System Firewall Configuration
+    nftables.enable = true;
     firewall = {
       enable = true;
+      filterForward = true; # Default-drop forwarded IPv4+IPv6 traffic (S-21)
       allowedTCPPorts = [
         80
         443
@@ -76,12 +79,6 @@
         3478 # Headscale STUN
         # 51842 # Wireguard
       ];
-      extraCommands = ''
-        # Drop any forwarded packets coming from the public interface (ens18) destined for private networks
-        iptables -I FORWARD -i ens18 -d 10.0.0.0/8 -j DROP
-        iptables -I FORWARD -i ens18 -d 192.168.0.0/16 -j DROP
-        iptables -I FORWARD -i ens18 -d 172.16.0.0/12 -j DROP
-      '';
     };
 
     networkmanager.enable = false;
@@ -127,11 +124,13 @@
   # Base user attributes are generated from systems/system-users.nix via systems/users-module.nix.
   # Only host-specific overrides are set here.
   sops.secrets."users/admin/sudo-password-vps".neededForUsers = true;
+  # Required so hashedPasswordFile updates existing /etc/shadow entries on switch
+  users.mutableUsers = false;
   users.users.admin.hashedPasswordFile = config.sops.secrets."users/admin/sudo-password-vps".path;
   security.sudo = {
     wheelNeedsPassword = true;
-    # Allow passwordless nh remote activation and flush-vps maintenance while requiring a password
-    # for all other sudo commands; safe to remove anytime since nh uses --elevation-strategy auto.
+    # Allow passwordless nh remote activation (--elevation-strategy passwordless) and flush-vps
+    # maintenance while requiring a password for all other sudo commands.
     extraRules = [
       {
         users = ["admin"];
