@@ -79,7 +79,7 @@ flowchart TD
 
 ## Secret Bindings & Security Boundaries
 
-Secret isolation follows the contract defined in [.agents/rules/sops-secrets.md](../.agents/rules/sops-secrets.md):
+Secret isolation follows the contract defined in [AGENTS.md §5](../AGENTS.md#5-sops-secrets):
 1. **Zero Secret Hardcoding**: Secrets are stored exclusively in sops-encrypted YAML files.
 2. **Receiving Options**: Leaf repositories define options of type `lib.types.path` (e.g. `cfg.dbPassword`) to receive secret paths.
 3. **Explicit Host Bindings**: All SOPS secret paths are resolved in `systems/<host>/stacks-<user>.nix` and passed into module options:
@@ -126,7 +126,7 @@ System metadata and user records are injected via `nix-private`:
 - **`system-info.nix`**: Source of truth for system architectures (`system`), host IPs (`hostIP`, `tsIP`), DNS zones (`domain`), and assigned roles. Dynamically parsed by `flake.nix` to construct `nixosConfigurations`.
 - **`system-users.nix`**: Source of truth for POSIX identifiers (`uid`, `gid`), display names, emails, Unix default settings, and LDAP directory attributes.
 
-For guidelines on sensitive data handling, see [.agents/rules/privacy-leak-prevention.md](../.agents/rules/privacy-leak-prevention.md).
+For guidelines on sensitive data handling, see [AGENTS.md §2](../AGENTS.md#2-privacy--sensitive-data-protection).
 
 ---
 

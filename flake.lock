@@ -127,8 +127,8 @@
         ]
       },
       "locked": {
-        "lastModified": 1795191130,
-        "narHash": "sha256-nNItfekv+nqn4/fFTqxZtvtg8yXVG3KdhV04AxEabzY=",
+        "lastModified": 1795193722,
+        "narHash": "sha256-OO10LGAOeiaihCmDaH5iMTHt2/yzrp070ecdaondkBE=",
         "path": "/persist/storage/nix-platform/hm-modules",
         "type": "path"
       },
@@ -225,8 +225,8 @@
         ]
       },
       "locked": {
-        "lastModified": 1795191130,
-        "narHash": "sha256-0pvFO4p3rDLQqE4fyj69c7AlUtHbromxGIyzwoAeFUY=",
+        "lastModified": 1795202192,
+        "narHash": "sha256-BbwONU8ArFiFltdnmpzo1FRgV4Q/0fl8Ofuc/zg89Fc=",
         "path": "/persist/storage/nix-platform/nix-quadlet-stacks",
         "type": "path"
       },
@@ -250,8 +250,8 @@
         ]
       },
       "locked": {
-        "lastModified": 1795191130,
-        "narHash": "sha256-JHDw4o1YdTNV7heCNVxcMAZbdr1yCOfBJB2hxpIbZ4E=",
+        "lastModified": 1795193722,
+        "narHash": "sha256-9uSeTWRh16tEIbcF+ePhlYR8X5M99sAyXNGQaeoDkuM=",
         "path": "/persist/storage/nix-platform/nix-system-modules",
         "type": "path"
       },
