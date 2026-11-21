@@ -126,7 +126,44 @@
 
   # Base user attributes are generated from systems/system-users.nix via systems/users-module.nix.
   # Only host-specific overrides are set here.
-  # users.users
+  sops.secrets."users/admin/sudo-password-vps".neededForUsers = true;
+  users.users.admin.hashedPasswordFile = config.sops.secrets."users/admin/sudo-password-vps".path;
+  security.sudo = {
+    wheelNeedsPassword = true;
+    # Allow passwordless nh remote activation and flush-vps maintenance while requiring a password
+    # for all other sudo commands; safe to remove anytime since nh uses --elevation-strategy auto.
+    extraRules = [
+      {
+        users = ["admin"];
+        commands = [
+          {
+            command = "/run/current-system/sw/bin/nix build --no-link --profile /nix/var/nix/profiles/system *";
+            options = ["NOPASSWD"];
+          }
+          {
+            command = "/run/current-system/sw/bin/nix-env -p /nix/var/nix/profiles/system *";
+            options = ["NOPASSWD"];
+          }
+          {
+            command = "/nix/store/*/bin/switch-to-configuration *";
+            options = ["NOPASSWD" "SETENV"];
+          }
+          {
+            command = "/run/current-system/sw/bin/journalctl --flush --rotate";
+            options = ["NOPASSWD"];
+          }
+          {
+            command = "/run/current-system/sw/bin/journalctl --vacuum-time=1s";
+            options = ["NOPASSWD"];
+          }
+          {
+            command = "/run/current-system/sw/bin/reboot \"\"";
+            options = ["NOPASSWD"];
+          }
+        ];
+      }
+    ];
+  };
 
   # Force Podman's rootless networking (pasta) to use the physical interface (ens18)
   # instead of host-level WireGuard (wg0), which lacks a default internet gateway.

@@ -92,9 +92,9 @@
     nhr = "nh-remote";
 
     # Remote deployments over Tailscale
-    nh-m1s = "nh os switch -H m1s --target-host admin@${systemsConfig.m1s.tsIP} --elevation-strategy passwordless -- --override-input nix-private git+file://$NH_PRIVATE";
-    nh-pve = "nh os switch -H nixos-pveVM --target-host admin@${systemsConfig.nixos-pveVM.tsIP} --elevation-strategy passwordless -- --override-input nix-private git+file://$NH_PRIVATE";
-    nh-vps = "nh os switch -H vps --target-host admin@${systemsConfig.vps.tsIP} --elevation-strategy passwordless -- --override-input nix-private git+file://$NH_PRIVATE";
+    nh-m1s = "nh os switch -H m1s --target-host admin@${systemsConfig.m1s.tsIP} --elevation-strategy auto -- --override-input nix-private git+file://$NH_PRIVATE";
+    nh-pve = "nh os switch -H nixos-pveVM --target-host admin@${systemsConfig.nixos-pveVM.tsIP} --elevation-strategy auto -- --override-input nix-private git+file://$NH_PRIVATE";
+    nh-vps = "nh os switch -H vps --target-host admin@${systemsConfig.vps.tsIP} --elevation-strategy auto -- --override-input nix-private git+file://$NH_PRIVATE";
 
     # System maintenance (clean journal & reboot)
     flush-m1s = "ssh admin@${systemsConfig.m1s.tsIP} \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
@@ -104,7 +104,7 @@
     # User systemd service units (vops)
     svc-m1s = "ssh admin@${systemsConfig.m1s.tsIP} \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
     svc-pve = "ssh admin@${systemsConfig.nixos-pveVM.tsIP} \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
-    svc-vps = "ssh admin@${systemsConfig.vps.tsIP} \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
+    svc-vps = "ssh -t admin@${systemsConfig.vps.tsIP} \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
 
     # Podman container status via SSH
     pods-m1s = "pod-ps m1s";
