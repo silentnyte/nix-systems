@@ -204,6 +204,10 @@ in {
         services = myLib.getEdgeValidationServices {
           inherit outputs systemInfo;
         };
+        mtls = {
+          enable = true;
+          caCert = config.sops.secrets."traefik/edge_mtls_ca".path;
+        };
       };
     };
 

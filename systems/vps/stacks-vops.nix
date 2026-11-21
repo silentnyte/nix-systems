@@ -88,6 +88,11 @@
           enable = true;
           secret = config.sops.secrets."traefik/edge_proxy_signature".path;
         };
+        mtls = {
+          enable = true;
+          clientCert = config.sops.secrets."traefik/edge_mtls_cert".path;
+          clientKey = config.sops.secrets."traefik/edge_mtls_key".path;
+        };
       };
       remoteExport.enable = true;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;

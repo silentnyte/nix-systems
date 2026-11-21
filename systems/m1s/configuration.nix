@@ -60,6 +60,7 @@
 
   # CONFIG: Sops Secret Files
   modules.sops.sopsFiles = [
+    "apps-vops/apps-internal.yaml"
     "apps-vops/apps-apps.yaml"
     "apps-vops/apps-auth.yaml"
     "apps-vops/apps-iot.yaml"
@@ -94,7 +95,7 @@
     nsTailscale = {
       enable = true;
       extraUpFlags = ["--advertise-tags=tag:server"];
-      allowedTCPPorts = [443];
+      allowedTCPPorts = [443 8443];
     };
   };
 
