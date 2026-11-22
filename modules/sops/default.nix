@@ -73,7 +73,11 @@ in {
       defaultSopsFormat = "yaml";
       age = {
         keyFile = null;
-        sshKeyPaths = ["/etc/ssh/ssh_host_ed25519_key"];
+        # Prefer persisted SSH host key so setupSecretsForUsers (neededForUsers) succeeds before impermanence bind-mounts /etc/ssh
+        sshKeyPaths =
+          optional (config.nsModules.nsPersistence.enable && config.nsModules.nsPersistence.enableImpermanence)
+          "${systemInfo.persistStateDir}/etc/ssh/ssh_host_ed25519_key"
+          ++ ["/etc/ssh/ssh_host_ed25519_key"];
       };
       gnupg.sshKeyPaths = [];
       secrets = foldl recursiveUpdate {} (map getSecretCfg sopsFiles);
