@@ -17,6 +17,22 @@
     interop.register = true;
     # Use Windows host GPU drivers (/usr/lib/wsl/lib) instead of building Linux NVIDIA kernel modules
     useWindowsDriver = true;
+    # Expose standard tools in /bin so non-login `wsl.exe --exec` calls (e.g., Zed remote
+    # extension uploads via `cp`) find them without `/run/current-system/sw/bin` on PATH
+    extraBin = with pkgs; [
+      {src = "${coreutils}/bin/cp";}
+      {src = "${coreutils}/bin/mkdir";}
+      {src = "${coreutils}/bin/rm";}
+      {src = "${coreutils}/bin/mv";}
+      {src = "${coreutils}/bin/cat";}
+      {src = "${coreutils}/bin/uname";}
+      {src = "${coreutils}/bin/dirname";}
+      {src = "${coreutils}/bin/readlink";}
+      {src = "${coreutils}/bin/ls";}
+      {src = "${coreutils}/bin/chmod";}
+      {src = "${gnutar}/bin/tar";}
+      {src = "${gzip}/bin/gzip";}
+    ];
   };
 
   # Override WSL's default user UID (1000) to match the canonical admin UID (1001)
