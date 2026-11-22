@@ -5,21 +5,21 @@
 # triggering Traefik's inotify live reload without a full NixOS system rebuild.
 #
 # Usage:
-#   deploy-edge-ingress [--dry-run] [host] [config-file]
+#   edge-ingress-sync [--dry-run] [host] [config-file]
 #
 # Examples:
-#   deploy-edge-ingress
-#   deploy-edge-ingress vps
-#   deploy-edge-ingress --dry-run
-#   deploy-edge-ingress vps /path/to/custom-10-edge-ingress.yml
+#   edge-ingress-sync
+#   edge-ingress-sync vps
+#   edge-ingress-sync --dry-run
+#   edge-ingress-sync vps /path/to/custom-10-edge-ingress.yml
 #
 # Underlying commands executed:
-#   1. Resolves proxy host address (prefers <host>.local via mDNS, falls back to system-info.nix)
+#   1. Resolves proxy host Tailscale IP (tsIP) via scripts/lib/resolve-host.sh
 #   2. Builds dynamic YAML:
 #      nix build --expr '(builtins.getFlake "$NH_FLAKE").outputs.nixosConfigurations.<host>.config.home-manager.users.vops.hmStacks.traefik.settingsEdgeIngressFile' \
 #        --override-input nix-private "git+file://$NH_PRIVATE" --no-link --print-out-paths
 #   3. Pushes file over SSH to hot-reload Traefik:
-#      cat <generated-yaml> | ssh admin@<host>.local "sudo tee /persist/storage/home/vops/stacks/config/traefik/conf.d/10-edge-ingress.yml"
+#      cat <generated-yaml> | ssh admin@<tsIP> "sudo tee /persist/storage/home/vops/stacks/config/traefik/conf.d/10-edge-ingress.yml"
 #
 
 
@@ -27,7 +27,7 @@ set -euo pipefail
 
 show_help() {
   cat <<EOF
-Usage: deploy-edge-ingress [--dry-run] [host] [config-file]
+Usage: edge-ingress-sync [--dry-run] [host] [config-file]
 
 Builds (or takes) 10-edge-ingress.yml and deploys it to the edge proxy host
 over SSH, triggering Traefik dynamic configuration hot-reload without
@@ -50,10 +50,10 @@ Environment overrides:
   REMOTE_CONFIG_PATH Destination path on host (default: /persist/storage/home/vops/stacks/config/traefik/conf.d/10-edge-ingress.yml)
 
 Examples:
-  deploy-edge-ingress
-  deploy-edge-ingress vps
-  deploy-edge-ingress --dry-run
-  deploy-edge-ingress vps ./10-edge-ingress.yml
+  edge-ingress-sync
+  edge-ingress-sync vps
+  edge-ingress-sync --dry-run
+  edge-ingress-sync vps ./10-edge-ingress.yml
 EOF
 }
 
@@ -78,25 +78,22 @@ done
 HOST="${POSITIONAL[0]:-vps}"
 CUSTOM_FILE="${POSITIONAL[1]:-}"
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
 NH_FLAKE="${NH_FLAKE:-${PLATFORM_DIR}/nix-system-config}"
 NH_PRIVATE="${NH_PRIVATE:-${PLATFORM_DIR}/nix-private}"
 SSH_USER="${SSH_USER:-admin}"
 REMOTE_CONFIG_PATH="${REMOTE_CONFIG_PATH:-/persist/storage/home/vops/stacks/config/traefik/conf.d/10-edge-ingress.yml}"
 
-# Resolve target host IP or .local
-echo "→ Resolving host address for '$HOST'..."
-HOST_IP=""
-if ping -c 1 -W 1 "${HOST}.local" >/dev/null 2>&1; then
-  echo "  Using local mDNS host '${HOST}.local'..."
-  HOST_IP="${HOST}.local"
-else
-  echo "  Resolving IP for host '$HOST' via system-info.nix..."
-  HOST_IP=$(nix eval --raw --impure --expr "(import ${NH_PRIVATE}/system-info.nix { lib = (import <nixpkgs> {}).lib; usersInfo = {}; }).${HOST}.hostIP" 2>/dev/null || true)
-  if [ -z "$HOST_IP" ]; then
-    echo "Error: Could not resolve IP for host '$HOST' from ${NH_PRIVATE}/system-info.nix"
-    exit 1
-  fi
+# shellcheck source=lib/resolve-host.sh
+source "${SCRIPT_DIR}/lib/resolve-host.sh"
+
+# Resolve target host Tailscale IP (tsIP) directly
+echo "→ Resolving Tailscale IP (tsIP) for '$HOST'..."
+HOST_IP=$(resolve_ts_ip "$HOST")
+if [ -z "$HOST_IP" ]; then
+  echo "Error: Could not resolve Tailscale IP (tsIP) for host '$HOST' from ${NH_PRIVATE}/system-info.nix" >&2
+  exit 1
 fi
 
 echo "  Target host: ${HOST} (${HOST_IP})"

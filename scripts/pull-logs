@@ -24,7 +24,7 @@
 #   pull-logs m1s -u traefik -f        # Stream live logs
 #
 # Underlying commands executed:
-#   1. Resolves host address (prefers <host>.local via mDNS, falls back to system-info.nix)
+#   1. Resolves host address via scripts/lib/resolve-host.sh (tsIP -> <host>.local -> hostIP)
 #   2. Full dump:
 #      ssh $SSH_USER@<host>.local "journalctl --system" > $DEST_DIR/<host>/_host.log
 #      ssh $SSH_USER@<host>.local "journalctl _SYSTEMD_USER_UNIT=<service>.service" > $DEST_DIR/<host>/<service>.log
@@ -34,10 +34,14 @@
 
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
 SYSTEM_INFO_FILE="${PLATFORM_DIR}/nix-private/system-info.nix"
 SSH_USER="${SSH_USER:-vops}"
 DEST_DIR="${DEST_DIR:-${PLATFORM_DIR}/_logs}"
+
+# shellcheck source=lib/resolve-host.sh
+source "${SCRIPT_DIR}/lib/resolve-host.sh"
 
 show_help() {
   cat <<EOF
@@ -86,47 +90,7 @@ TARGET="$1"
 shift
 
 # Normalize aliases
-case "$TARGET" in
-  pve|pvevm)
-    TARGET="nixos-pveVM"
-    ;;
-esac
-
-# Function to resolve host address using .local or system-info.nix
-resolve_ip() {
-  local host="$1"
-  local ip=""
-
-  # 1. Probe .local mDNS directly (fastest, no nix eval or file parsing)
-  if ping -c 1 -W 1 "${host}.local" >/dev/null 2>&1; then
-    echo "${host}.local"
-    return 0
-  fi
-
-  if [ ! -f "$SYSTEM_INFO_FILE" ]; then
-    echo "Error: system-info.nix not found at '$SYSTEM_INFO_FILE'." >&2
-    exit 1
-  fi
-
-  # 1. Fast awk extraction
-  ip=$(awk -v target="$host" '
-    /^[[:space:]]*#/ { next }
-    $0 ~ "^[[:space:]]*" target "[[:space:]]*=" { in_target=1; next }
-    in_target && /^[[:space:]]*[a-zA-Z0-9_-]+[[:space:]]*=/ { in_target=0 }
-    in_target && /^[[:space:]]*hostIP[[:space:]]*=[[:space:]]*"[^"]+"/ {
-      match($0, /hostIP[[:space:]]*=[[:space:]]*"([^"]+)"/, arr)
-      print arr[1]
-      exit
-    }
-  ' "$SYSTEM_INFO_FILE")
-
-  # 2. Fallback to nix eval if awk found nothing
-  if [ -z "$ip" ] && command -v nix >/dev/null 2>&1; then
-    ip=$(nix eval --raw --impure --expr "(import ${SYSTEM_INFO_FILE} { lib = (import <nixpkgs> {}).lib; usersInfo = {}; }).${host}.hostIP" 2>/dev/null || true)
-  fi
-
-  echo "$ip"
-}
+TARGET=$(normalize_host "$TARGET")
 
 # Check for flags, units, and normalize journalctl timestamps (e.g. --since "5m" -> --since "-5m")
 IS_FOLLOW=false
@@ -185,7 +149,7 @@ done
 pull_host() {
   local host="$1"
   local ip
-  ip=$(resolve_ip "$host")
+  ip=$(resolve_host_ip "$host")
 
   if [ -z "$ip" ]; then
     echo "Error: Could not resolve IP for host '$host' from $SYSTEM_INFO_FILE" >&2

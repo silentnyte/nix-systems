@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+#
+# Hot-reload Headscale ACL policy (acl.json) and idempotently provision declared
+# guest users from nix-private/edge-guests.nix + nix-private/edge-systems.nix
+# without a full NixOS rebuild.
+#
+# Connects over Tailscale as `vops` (zero sudo required) and triggers Headscale
+# policy hot-reload via SIGHUP.
+#
+# Note: Changes to `splitDns` (config.yaml) or `mode = "public"` WAN nftables DNAT
+# ports (`edge-nat`) in edge-systems.nix still require `nh-vps`.
+#
+# Usage:
+#   edge-headscale-sync [--dry-run] [host]
+#
+# Examples:
+#   edge-headscale-sync
+#   edge-headscale-sync --dry-run
+#   edge-headscale-sync vps
+
+set -euo pipefail
+
+show_help() {
+  cat <<EOF
+Usage: edge-headscale-sync [--dry-run] [host]
+
+Builds acl.json and reads bootstrapUsers from the flake for <host>, creates any
+missing Headscale guest users, pushes acl.json over Tailscale SSH (as vops, no
+sudo), and hot-reloads Headscale via SIGHUP without a NixOS rebuild.
+
+Arguments:
+  [host]             Host running Headscale (default: vps)
+
+Options:
+  -n, --dry-run      Print bootstrapUsers and generated acl.json without pushing
+  -h, --help         Show this help message and exit
+
+Environment overrides:
+  SSH_USER           SSH user running rootless Headscale (default: vops)
+  PLATFORM_DIR       Base directory of nix-platform (default: /persist/storage/nix-platform)
+  NH_FLAKE           Flake directory (default: \$PLATFORM_DIR/nix-system-config)
+  NH_PRIVATE         Private config directory (default: \$PLATFORM_DIR/nix-private)
+  REMOTE_ACL_PATH    Destination acl.json path on host (default: /home/vops/stacks/config/headscale/acl.json)
+
+Examples:
+  edge-headscale-sync
+  edge-headscale-sync --dry-run
+EOF
+}
+
+DRY_RUN=false
+POSITIONAL=()
+
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run|-n)
+      DRY_RUN=true
+      ;;
+    --help|-h)
+      show_help
+      exit 0
+      ;;
+    *)
+      POSITIONAL+=("$arg")
+      ;;
+  esac
+done
+
+HOST="${POSITIONAL[0]:-vps}"
+PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
+NH_FLAKE="${NH_FLAKE:-${PLATFORM_DIR}/nix-system-config}"
+NH_PRIVATE="${NH_PRIVATE:-${PLATFORM_DIR}/nix-private}"
+SSH_USER="${SSH_USER:-vops}"
+REMOTE_ACL_PATH="${REMOTE_ACL_PATH:-/home/vops/stacks/config/headscale/acl.json}"
+
+FLAKE_REF="path:${NH_FLAKE}"
+NIX_OVERRIDES=(--override-input nix-private "path:${NH_PRIVATE}")
+if [ -d "${PLATFORM_DIR}/nix-quadlet-stacks" ]; then
+  NIX_OVERRIDES+=(--override-input nix-quadlet-stacks "path:${PLATFORM_DIR}/nix-quadlet-stacks")
+fi
+if [ -d "${PLATFORM_DIR}/nix-system-modules" ]; then
+  NIX_OVERRIDES+=(--override-input nix-system-modules "path:${PLATFORM_DIR}/nix-system-modules")
+fi
+
+echo "→ Evaluating Headscale ACL and guest users for '${HOST}'..."
+
+ACL_OUT=$(nix build --no-link --print-out-paths "${NIX_OVERRIDES[@]}" \
+  "${FLAKE_REF}#nixosConfigurations.${HOST}.config.home-manager.users.vops.hmStacks.headscale.acl.file")
+
+BOOTSTRAP_USERS_JSON=$(nix eval --json "${NIX_OVERRIDES[@]}" \
+  "${FLAKE_REF}#nixosConfigurations.${HOST}.config.home-manager.users.vops.hmStacks.headscale.bootstrapUsers")
+
+HAS_EDGE_NAT=$(nix eval --json "${NIX_OVERRIDES[@]}" \
+  "${FLAKE_REF}#nixosConfigurations.${HOST}.config.networking.nftables.tables" \
+  --apply 't: builtins.hasAttr "edge-nat" t')
+
+if [ "$DRY_RUN" = true ]; then
+  echo ""
+  echo "=== [DRY RUN] bootstrapUsers ==="
+  printf '%s\n' "$BOOTSTRAP_USERS_JSON" | jq .
+  echo ""
+  echo "=== [DRY RUN] Generated acl.json ==="
+  jq . "$ACL_OUT"
+  echo "===================================="
+  if [ "$HAS_EDGE_NAT" = "true" ]; then
+    echo "Note: mode = \"public\" WAN nftables rules (edge-nat) are active; run 'nh-vps' if you changed public ports."
+  fi
+  echo "✓ Dry run complete. No changes pushed to ${HOST}."
+  exit 0
+fi
+
+echo "→ Resolving Tailscale IP for '${HOST}'..."
+HOST_IP=$(nix eval --raw "${NIX_OVERRIDES[@]}" \
+  "${FLAKE_REF}#nixosConfigurations.${HOST}.config.home-manager.users.vops.hmStacks.traefik.edgeIngress.nodeAddresses.${HOST}" 2>/dev/null || true)
+
+if [ -z "$HOST_IP" ]; then
+  HOST_IP=$(nix eval --raw --impure --expr \
+    "(import ${NH_PRIVATE}/system-info.nix { lib = (builtins.getFlake \"${FLAKE_REF}\").inputs.nixpkgs.lib; usersInfo = {}; }).${HOST}.tsIP" 2>/dev/null || true)
+fi
+
+if [ -z "$HOST_IP" ]; then
+  echo "Error: Could not resolve Tailscale IP (tsIP) for host '${HOST}'." >&2
+  exit 1
+fi
+
+echo "  Target: ${SSH_USER}@${HOST_IP}"
+
+# 1. Idempotently create any declared guest users in Headscale
+mapfile -t USERS < <(printf '%s' "$BOOTSTRAP_USERS_JSON" | jq -r '.[]')
+if [ "${#USERS[@]}" -gt 0 ]; then
+  echo "→ Checking Headscale guest users (${#USERS[@]} declared)..."
+  EXISTING_USERS=$(ssh "${SSH_USER}@${HOST_IP}" "podman exec headscale headscale users list -o json" | jq -r '.[]?.name // empty')
+  for user in "${USERS[@]}"; do
+    if printf '%s\n' "$EXISTING_USERS" | grep -Fxq "$user"; then
+      echo "  - ${user} (exists)"
+    else
+      echo "  + Creating Headscale guest user '${user}'..."
+      ssh "${SSH_USER}@${HOST_IP}" "podman exec headscale headscale users create $(printf '%q' "$user")"
+    fi
+  done
+else
+  echo "→ No guest users declared in bootstrapUsers."
+fi
+
+# 2. Atomically push acl.json and hot-reload Headscale via SIGHUP
+echo "→ Pushing acl.json and hot-reloading Headscale..."
+REMOTE_DIR=$(dirname "$REMOTE_ACL_PATH")
+cat "$ACL_OUT" | ssh "${SSH_USER}@${HOST_IP}" \
+  "mkdir -p $(printf '%q' "$REMOTE_DIR") && tmp=\$(mktemp $(printf '%q' "${REMOTE_DIR}/.acl.json.XXXXXX")) && cat > \"\$tmp\" && chmod 0644 \"\$tmp\" && mv \"\$tmp\" $(printf '%q' "$REMOTE_ACL_PATH") && podman kill -s HUP headscale > /dev/null"
+
+echo "✓ Headscale ACL and guest users synced to ${HOST} (hot-reloaded via SIGHUP)."
+if [ "$HAS_EDGE_NAT" = "true" ]; then
+  echo "ℹ Note: mode = \"public\" WAN ports (edge-nat) are active; run 'nh-vps' if you added or changed public WAN ports."
+fi

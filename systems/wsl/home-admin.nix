@@ -91,20 +91,20 @@
     nhp = "nh os switch -- --override-input nix-private git+file://$NH_PRIVATE";
     nhr = "nh-remote";
 
-    # Remote deployments over Tailscale
-    nh-m1s = "nh os switch -H m1s --target-host admin@${systemsConfig.m1s.tsIP} --elevation-strategy passwordless -- --override-input nix-private git+file://$NH_PRIVATE";
-    nh-pve = "nh os switch -H nixos-pveVM --target-host admin@${systemsConfig.nixos-pveVM.tsIP} --elevation-strategy passwordless -- --override-input nix-private git+file://$NH_PRIVATE";
-    nh-vps = "nh os switch -H vps --target-host admin@${systemsConfig.vps.tsIP} --elevation-strategy passwordless -- --override-input nix-private git+file://$NH_PRIVATE";
+    # Remote deployments (tsIP -> .local -> hostIP via nh-remote)
+    nh-m1s = "nh-remote m1s";
+    nh-pve = "nh-remote pve";
+    nh-vps = "nh-remote vps";
 
-    # System maintenance (clean journal & reboot)
-    flush-m1s = "ssh admin@${systemsConfig.m1s.tsIP} \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
-    flush-pve = "ssh admin@${systemsConfig.nixos-pveVM.tsIP} \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
-    flush-vps = "ssh admin@${systemsConfig.vps.tsIP} \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
+    # System maintenance (clean journal & reboot via SSH config tsIP aliases)
+    flush-m1s = "ssh m1s \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
+    flush-pve = "ssh pve \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
+    flush-vps = "ssh vps \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
 
-    # User systemd service units (vops)
-    svc-m1s = "ssh admin@${systemsConfig.m1s.tsIP} \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
-    svc-pve = "ssh admin@${systemsConfig.nixos-pveVM.tsIP} \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
-    svc-vps = "ssh -t admin@${systemsConfig.vps.tsIP} \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
+    # User systemd service units (vops via SSH config tsIP aliases)
+    svc-m1s = "ssh m1s \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
+    svc-pve = "ssh pve \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
+    svc-vps = "ssh -t vps \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
 
     # Podman container status via SSH
     pods-m1s = "pod-ps m1s";
@@ -119,11 +119,6 @@
     # Code quality and documentation
     nca = "nix-check-all";
     gd = "gen-docs";
-
-    # Podman diagnostics (wrappers support optional [host], e.g. pod-ps pve)
-    pod-ps = "pod-ps";
-    pod-ips = "pod-ips";
-    pod-traefik = "pod-traefik";
   };
 
   # Development packages for the admin user

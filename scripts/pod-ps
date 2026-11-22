@@ -13,19 +13,20 @@
 #   pod-ps vps
 #
 # Underlying command executed:
-#   ssh vops@<host>.local "podman ps -a --format 'table {{.ID}}\t{{.Names}}\t{{.Networks}}'"
+#   ssh vops@<resolved-host> "podman ps -a --format 'table {{.ID}}\t{{.Names}}\t{{.Networks}}'"
 #
 
 set -euo pipefail
 
-TARGET="${1:-m1s}"
-case "$TARGET" in
-  pve|pvevm)
-    HOST="nixos-pveVM"
-    ;;
-  *)
-    HOST="$TARGET"
-    ;;
-esac
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/resolve-host.sh
+source "${SCRIPT_DIR}/lib/resolve-host.sh"
 
-exec ssh "vops@${HOST}.local" "podman ps -a --format 'table {{.ID}}\t{{.Names}}\t{{.Networks}}'"
+HOST=$(normalize_host "${1:-m1s}")
+HOST_IP=$(resolve_host_ip "$HOST")
+if [ -z "$HOST_IP" ]; then
+  echo "Error: Could not resolve address for host '$HOST'." >&2
+  exit 1
+fi
+
+exec ssh "vops@${HOST_IP}" "podman ps -a --format 'table {{.ID}}\t{{.Names}}\t{{.Networks}}'"

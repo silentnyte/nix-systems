@@ -16,9 +16,13 @@
 #     --elevation-strategy passwordless \
 #     -- --override-input nix-private "git+file://$NH_PRIVATE" [extra-args...]
 #
-# (Note: Targets <hostname>.local if reachable via mDNS, or resolves via system-info.nix)
+# (Note: Resolves host via scripts/lib/resolve-host.sh: tsIP -> <hostname>.local -> hostIP)
 
 set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/resolve-host.sh
+source "${SCRIPT_DIR}/lib/resolve-host.sh"
 
 # Check if hostname argument is provided
 if [ $# -lt 1 ]; then
@@ -27,7 +31,7 @@ if [ $# -lt 1 ]; then
   exit 1
 fi
 
-HOST="$1"
+HOST=$(normalize_host "$1")
 shift
 
 # Ensure NH_PRIVATE and NH_FLAKE are set
@@ -40,20 +44,13 @@ if [ -z "${NH_FLAKE:-}" ]; then
   exit 1
 fi
 
-# Resolve target host using .local mDNS or fallback to system-info.nix
-TARGET_HOST=""
-if ping -c 1 -W 1 "${HOST}.local" >/dev/null 2>&1; then
-  echo "Using local mDNS host '${HOST}.local'..."
-  TARGET_HOST="${HOST}.local"
-else
-  echo "Resolving IP for host '$HOST' via system-info.nix..."
-  IP=$(nix eval --raw --impure --expr "(import ${NH_PRIVATE}/system-info.nix { lib = (import <nixpkgs> {}).lib; usersInfo = {}; }).${HOST}.hostIP" 2>/dev/null || true)
-  if [ -z "$IP" ]; then
-    echo "Error: Could not resolve IP for host '$HOST' from ${NH_PRIVATE}/system-info.nix."
-    exit 1
-  fi
-  TARGET_HOST="$IP"
+# Resolve target host (tsIP -> .local -> hostIP)
+TARGET_HOST=$(resolve_host_ip "$HOST")
+if [ -z "$TARGET_HOST" ]; then
+  echo "Error: Could not resolve IP for host '$HOST' from ${NH_PRIVATE}/system-info.nix." >&2
+  exit 1
 fi
+echo "Deploying to '$HOST' via '${TARGET_HOST}'..."
 
 # Parse optional action parameter (switch, boot, test, build)
 ACTION="switch"

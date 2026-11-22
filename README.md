@@ -157,9 +157,10 @@ nixos-rebuild dry-build --flake .#<hostname>
 | [`sync-flakes`](scripts/sync-flakes) | Updates `flake.lock` inputs across leaf repositories and the hub (`-l` local, `-f` full). |
 | [`nh-remote`](scripts/nh-remote) | Deploys NixOS configurations to remote hosts via `nh`. |
 | [`gen-services-catalog`](scripts/gen-services-catalog) | Discovers Blocky DNS, Authelia OIDC, LLDAP groups, and dashboard imports across nodes into `services-catalog.nix`. |
-| [`gen-edge-ingress`](scripts/gen-edge-ingress) | Discovers cluster quadlet stacks via `nix eval` to populate edge ingress configuration. |
-| [`deploy-edge-ingress`](scripts/deploy-edge-ingress) | Builds and hot-reloads Traefik `10-edge-ingress.yml` over SSH without a full rebuild. |
-| [`sync-frp-routes`](scripts/sync-frp-routes) | Scrapes remote `frpc` proxy domains via `getRemoteFrpConfig` and hot-reloads `10-frp-routes.yml` over SSH. |
+| [`edge-headscale-sync`](scripts/edge-headscale-sync) | Provisions declared Headscale guest users and hot-reloads `acl.json` over Tailscale SSH (`SIGHUP`) without a full rebuild. |
+| [`edge-ingress-gen`](scripts/edge-ingress-gen) | Discovers cluster quadlet stacks via `nix eval` to populate edge ingress configuration. |
+| [`edge-ingress-sync`](scripts/edge-ingress-sync) | Builds and hot-reloads Traefik `10-edge-ingress.yml` over Tailscale SSH without a full rebuild. |
+| [`edge-frp-sync`](scripts/edge-frp-sync) | Scrapes remote `frpc` proxy domains via `getRemoteFrpConfig` and hot-reloads `10-frp-routes.yml` over Tailscale SSH. |
 | [`inspect-container`](scripts/inspect-container) | Audits running rootless Podman/Docker container UIDs, mount ownership, and healthcheck status. |
 | [`inspect-container-image`](scripts/inspect-container-image) | Probes container images for default user, exposed ports, tooling, and Dockerfile `HEALTHCHECK`. |
 | [`export-container-configs`](scripts/export-container-configs) | Exports `/nix/store` config paths mounted in running containers to a destination directory. |
