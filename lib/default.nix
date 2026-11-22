@@ -115,14 +115,15 @@ lib: pkgs: {
       getSourceHM = sourceHost:
         outputs.nixosConfigurations.${sourceHost}.config.home-manager.users.vops;
 
-      # Process a single source host to extract its Authelia client configurations
+      # Process a single source host to extract its Authelia client configurations and access_control rules
       processSourceHost = sourceHost: let
         hmConfig = getSourceHM sourceHost;
         autheliaCfg = hmConfig.hmStacks.authelia or {};
         clients = autheliaCfg.oidc.clients or {};
         settings = autheliaCfg.settings or {};
+        ruleEntries = autheliaCfg.accessControl.exportedRuleEntries or [];
       in {
-        inherit clients settings;
+        inherit clients settings ruleEntries;
       };
 
       results = map processSourceHost sourceHosts;
@@ -132,9 +133,13 @@ lib: pkgs: {
 
       # Merge all source settings
       mergedSettings = foldl recursiveUpdate {} (map (r: r.settings) results);
+
+      # Concatenate all remote authelia-ext access_control rule entries
+      mergedRuleEntries = concatLists (map (r: r.ruleEntries) results);
     in {
       clients = mergedClients;
       settings = mergedSettings;
+      extraRuleEntries = mergedRuleEntries;
     };
 
     # Retrieve all OIDC enabled stacks LLDAP bootstrap groups from source hosts

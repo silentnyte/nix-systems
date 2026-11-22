@@ -63,6 +63,7 @@ in {
         defaultClientSecretHash = config.sops.secrets."authelia/default_oidc_client_secret_hash".path;
         inherit (remoteAutheliaConfig) clients;
       };
+      accessControl.extraRuleEntries = remoteAutheliaConfig.extraRuleEntries;
       settings = mkDefault remoteAutheliaConfig.settings;
     };
 
