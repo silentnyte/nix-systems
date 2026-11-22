@@ -220,13 +220,9 @@ in {
     zigbee2mqtt = {
       enable = true;
       homeassistant = true;
-      # serial = {
-      #   port = "/dev/serial/by-id/usb-Silicon_Labs_Sonoff_Zigbee_3.0_USB_Dongle_Plus-if00-port0";
-      # };
-      # devices = [
-      #   "/dev/serial/by-id/usb-Silicon_Labs_Sonoff_Zigbee_3.0_USB_Dongle_Plus-if00-port0:/dev/serial/by-id/usb-Silicon_Labs_Sonoff_Zigbee_3.0_USB_Dongle_Plus-if00-port0"
-      # ];
-      networkKey = config.sops.secrets."zigbee2mqtt/network_key".path;
+      serial = {
+        port = "tcp://${systemInfo.iotSubnet}.158:6638";
+      };
       mqtt.password = config.sops.secrets."mosquitto/mqtt_user_password".path;
     };
 
