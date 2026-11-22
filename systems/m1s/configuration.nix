@@ -94,8 +94,19 @@
 
     nsTailscale = {
       enable = true;
-      extraUpFlags = ["--advertise-tags=tag:server"];
-      allowedTCPPorts = [443 8443];
+      # Tag (tag:server) is enforced server-side in Headscale; source-IP rules provide the hard host-level boundary
+      peerRules = [
+        {
+          # Edge proxy: allow only mTLS websecure-edge (:8443), blocking non-mTLS :443 and SSH
+          sourceIP = systemsConfig.vps.tsIP;
+          tcpPorts = [8443];
+        }
+        {
+          # Admin workstation: allow SSH for nh remote deployments and HTTPS over Tailscale
+          sourceIP = systemsConfig.wsl.tsIP;
+          tcpPorts = [22 443];
+        }
+      ];
     };
   };
 
@@ -146,8 +157,11 @@
     resolvconf.extraOptions = ["timeout:2"];
 
     # CONFIG: NixOS System Firewall Configuration
+    nftables.enable = true;
     firewall = {
       enable = true;
+      # Default-drop forwarded IPv4+IPv6 traffic so tailscale0 cannot transit into LAN or IoT VLAN
+      filterForward = true;
       interfaces."end0" = {
         allowedTCPPorts = [
           22 # Need because openFirewall = false

@@ -75,7 +75,8 @@ in {
       // {
         repo = "borg@${remoteHost}:.";
         environment = {
-          BORG_RSH = "ssh -i ${config.sops.secrets."borg-vps/id_ed25519".path} -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${knownHostsFile} -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4";
+          # Force IPv4 so source address matches nixos-pveVM's tailscale0 peerRules and OpenSSH Match Address
+          BORG_RSH = "ssh -4 -i ${config.sops.secrets."borg-vps/id_ed25519".path} -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${knownHostsFile} -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=4";
           # BORG_RELOCATED_REPO_ACCESS_IS_OK = "yes";
         };
         startAt = "02:00";

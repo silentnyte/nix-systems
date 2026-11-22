@@ -52,9 +52,31 @@
 
     nsTailscale = {
       enable = true;
-      extraUpFlags = ["--advertise-tags=tag:server,tag:backup-target"];
-      allowedTCPPorts = [443 8443];
+      # Tags (tag:server, tag:backup-target) are enforced server-side in Headscale; source-IP rules provide the hard host-level boundary
+      peerRules = [
+        {
+          # Edge proxy: allow only mTLS websecure-edge (:8443) and append-only BorgBackup SSH (:22, restricted to user borg)
+          sourceIP = systemsConfig.vps.tsIP;
+          tcpPorts = [22 8443];
+        }
+        {
+          # Admin workstation: allow SSH for nh remote deployments and HTTPS over Tailscale
+          sourceIP = systemsConfig.wsl.tsIP;
+          tcpPorts = [22 443];
+        }
+      ];
     };
+  };
+
+  # Scope SSH and Avahi strictly per-interface so global rules do not bleed onto tailscale0
+  services.avahi.openFirewall = false;
+  services.openssh = {
+    openFirewall = false;
+    # Restrict SSH logins originating from vps over Tailscale strictly to the append-only borg account
+    extraConfig = ''
+      Match Address ${systemsConfig.vps.tsIP}
+        AllowUsers borg
+    '';
   };
 
   # Networking configuration
@@ -80,22 +102,30 @@
     hosts."${systemsConfig.vps.hostIP}" = ["hs.${systemInfo.domain}"];
 
     # CONFIG: NixOS System Firewall Configuration
+    nftables.enable = true;
     firewall = {
       enable = true;
-      allowedTCPPorts = [
-        21 # Paperless FTP
-        80
-        443
-        6055 # ESPHome Remote Build Server
-      ];
-      allowedTCPPortRanges = [
-        # Paperless FTP passive mode
-        {
-          from = 40000;
-          to = 40009;
-        }
-      ];
-      allowedUDPPorts = [];
+      # Default-drop forwarded IPv4+IPv6 traffic so tailscale0 cannot transit into LAN
+      filterForward = true;
+      interfaces."ens18" = {
+        allowedTCPPorts = [
+          21 # Paperless FTP
+          22 # Needed because services.openssh.openFirewall = false
+          80
+          443
+          6055 # ESPHome Remote Build Server
+        ];
+        allowedTCPPortRanges = [
+          # Paperless FTP passive mode
+          {
+            from = 40000;
+            to = 40009;
+          }
+        ];
+        allowedUDPPorts = [
+          5353 # mDNS (needed because services.avahi.openFirewall = false)
+        ];
+      };
     };
 
     networkmanager.enable = false;

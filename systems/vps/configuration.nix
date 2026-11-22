@@ -3,6 +3,7 @@
   pkgs,
   lib,
   systemInfo,
+  systemsConfig,
   ...
 }: {
   imports = [
@@ -10,6 +11,7 @@
     ./hardware-configuration.nix
     ./disko.nix
     ./borgbackup.nix
+    ./edge-headscale.nix
   ];
 
   zramSwap = {
@@ -43,10 +45,19 @@
 
     nsTailscale = {
       enable = true;
-      extraUpFlags = ["--advertise-tags=tag:edge"];
-      allowedTCPPorts = [22];
+      # Tag (tag:edge) is enforced server-side in Headscale; restrict SSH on tailscale0 strictly to wsl
+      peerRules = [
+        {
+          sourceIP = systemsConfig.wsl.tsIP;
+          tcpPorts = [22];
+        }
+      ];
     };
   };
+
+  # Disable mDNS daemon (UDP 5353) and global WAN SSH exposure on public edge VPS
+  services.avahi.enable = false;
+  services.openssh.openFirewall = false;
 
   # Networking configuration
   networking = {
