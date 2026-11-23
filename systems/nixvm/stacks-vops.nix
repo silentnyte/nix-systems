@@ -217,6 +217,4 @@ in {
       secretEnv = config.sops.secrets."test/secret_env".path;
     };
   };
-
-  virtualisation.quadlet.containers.esphome.meta.subdomain = "esphome-build";
 }
