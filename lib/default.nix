@@ -421,7 +421,10 @@ lib: pkgs: {
       systemInfo,
       defaultService ? "Job",
       defaultTag ? "job",
-      topic ? "alerts",
+      failurePriority ? 4,
+      successPriority ? 2,
+      failureTopic ? "alerts-high",
+      successTopic ? "alerts-low",
       extraResolveScript ? "",
     }:
       pkgs.writeShellScript "job-notify" ''
@@ -429,7 +432,7 @@ lib: pkgs: {
         STATUS="''${2:-0}"
         TAG="''${3:-${defaultTag}}"
         SERVICE="''${4:-${defaultService}}"
-        TOPIC="''${5:-${topic}}"
+        TOPIC="''${5:-}"
         START="''${START_TIME:-}"
         DUR=""
         if [ -n "$START" ]; then
@@ -450,21 +453,23 @@ lib: pkgs: {
         fi
 
         if [ "$STATUS" -eq 0 ]; then
+          TARGET_TOPIC="''${TOPIC:-${successTopic}}"
           ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 10 --retry 2 -fsS \
             "''${RESOLVE_FLAGS[@]}" \
             "''${AUTH_HEADER[@]}" \
             -H "Title: $SERVICE Success: $JOB on ${config.networking.hostName}" \
-            -H "Tags: white_check_mark,$TAG" -H "Priority: default" \
+            -H "Tags: white_check_mark,$TAG" -H "Priority: ${toString successPriority}" \
             -d "$SERVICE job '$JOB' on ${config.networking.hostName} completed successfully$DUR." \
-            "https://ntfy.${systemInfo.domain}/$TOPIC" || true
+            "https://ntfy.${systemInfo.domain}/$TARGET_TOPIC" || true
         else
+          TARGET_TOPIC="''${TOPIC:-${failureTopic}}"
           ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 10 --retry 2 -fsS \
             "''${RESOLVE_FLAGS[@]}" \
             "''${AUTH_HEADER[@]}" \
             -H "Title: $SERVICE Failure: $JOB on ${config.networking.hostName}" \
-            -H "Tags: warning,$TAG" -H "Priority: high" \
+            -H "Tags: warning,$TAG" -H "Priority: ${toString failurePriority}" \
             -d "$SERVICE job '$JOB' on ${config.networking.hostName} failed with exit code $STATUS after$DUR." \
-            "https://ntfy.${systemInfo.domain}/$TOPIC" || true
+            "https://ntfy.${systemInfo.domain}/$TARGET_TOPIC" || true
         fi
       '';
   };
