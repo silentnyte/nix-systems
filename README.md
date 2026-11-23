@@ -29,7 +29,7 @@ Machine declarations reside under `systems/<hostname>/`:
 | :--- | :--- | :--- | :--- |
 | **`vps`** | `x86_64-linux` | Public edge reverse proxy & mesh VPN coordination | Public WAN / Tailscale Edge |
 | **`m1s`** | `aarch64-linux` | Internal DNS, identity (SSO/LDAP), Git, and primary storage | Private LAN / Tailscale Mesh |
-| **`nixos-pveVM`** | `x86_64-linux` | Telemetry aggregation, logging, dashboards, and media streaming | Private LAN / Tailscale Mesh |
+| **`nixvm`** | `x86_64-linux` | Telemetry aggregation, logging, dashboards, and media streaming | Private LAN / Tailscale Mesh |
 | **`wsl`** | `x86_64-linux` | Local development, evaluation harness, and administrative workstation | Local Workstation |
 
 ```mermaid
@@ -50,29 +50,29 @@ flowchart TD
         alloy_m1s["Alloy Agent"]
     end
 
-    subgraph pveVM["nixos-pveVM — Telemetry & Media"]
+    subgraph nixvm["nixvm — Telemetry & Media"]
         prometheus["Prometheus (Metrics)"]
         loki["Loki (Logs)"]
         grafana["Grafana & OpenObserve"]
         gatus["Gatus Status Engine"]
         homepage["Homepage Dashboard"]
         jellyfin["Jellyfin Media"]
-        alloy_pve["Alloy Agent"]
+        alloy_nixvm["Alloy Agent"]
     end
 
     internet(("Public Clients")) -->|HTTPS :443| traefik
     traefik <-->|Encrypted WireGuard Mesh| m1s
-    traefik <-->|Encrypted WireGuard Mesh| pveVM
+    traefik <-->|Encrypted WireGuard Mesh| nixvm
 
-    pveVM <-->|OIDC Auth / LDAP| authelia
+    nixvm <-->|OIDC Auth / LDAP| authelia
     authelia -->|User Directory| lldap
-    pveVM -. "DNS Resolution" .-> blocky
+    nixvm -. "DNS Resolution" .-> blocky
     vps -. "DNS Resolution" .-> blocky
 
     alloy_vps -->|Metrics & Logs| prometheus
     alloy_vps -->|Logs| loki
     alloy_m1s -->|Metrics & Logs| prometheus
-    alloy_pve -->|Metrics & Logs| prometheus
+    alloy_nixvm -->|Metrics & Logs| prometheus
 ```
 
 ---
@@ -107,7 +107,7 @@ nix-system-config/
 └── systems/                   # Host-specific deployment configurations
     ├── system-common.nix      # Base NixOS configuration shared by all nodes
     ├── m1s/                   # Hardkernel ODROID-M1S (aarch64)
-    ├── nixos-pveVM/           # Proxmox VM (x86_64)
+    ├── nixvm/                 # Proxmox VM (x86_64)
     ├── vps/                   # Internet-facing edge VPS (x86_64)
     └── wsl/                   # Local developer environment
 ```

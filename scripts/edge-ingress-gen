@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Generate or update systems/vps/edge-ingress.nix by discovering enabled
-# quadlet stacks across cluster nodes (e.g. m1s, nixos-pveVM) using nix eval.
+# quadlet stacks across cluster nodes (e.g. m1s, nixvm) using nix eval.
 #
 # Existing service modes ("public", "private", "blocked") are strictly preserved.
 # Newly discovered services default to "blocked".
@@ -12,7 +12,7 @@
 # Examples:
 #   edge-ingress-gen
 #   edge-ingress-gen --dry-run
-#   edge-ingress-gen m1s nixos-pveVM
+#   edge-ingress-gen m1s nixvm
 #
 
 set -euo pipefail
@@ -25,7 +25,7 @@ Discovers enabled container stacks from cluster nodes and generates or updates
 the declarative edge ingress service catalog in systems/vps/edge-ingress.nix.
 
 Arguments:
-  [hosts...]         Target hosts to inspect (default: m1s nixos-pveVM)
+  [hosts...]         Target hosts to inspect (default: m1s nixvm)
 
 Options:
   -n, --dry-run      Print generated Nix configuration to stdout without writing to disk
@@ -40,7 +40,7 @@ Environment overrides:
 Examples:
   edge-ingress-gen
   edge-ingress-gen --dry-run
-  edge-ingress-gen m1s nixos-pveVM
+  edge-ingress-gen m1s nixvm
 EOF
 }
 
@@ -77,7 +77,7 @@ OUTPUT_FILE="${OUTPUT_FILE:-${NH_FLAKE}/systems/vps/edge-ingress.nix}"
 if [ ${#POSITIONAL[@]} -gt 0 ]; then
   TARGET_HOSTS=("${POSITIONAL[@]}")
 else
-  TARGET_HOSTS=("m1s" "nixos-pveVM")
+  TARGET_HOSTS=("m1s" "nixvm")
 fi
 
 # Infrastructure stacks that should never be proxied as public edge web applications
@@ -102,7 +102,7 @@ if [ -f "$OUTPUT_FILE" ]; then
   EXISTING_CONFIG_JSON=$(nix eval --json --impure --expr '
     let
       f = import '"$OUTPUT_FILE"';
-      dummySystemsConfig = builtins.genAttrs [ "m1s" "nixos-pveVM" "vps" ] (_: { tsIP = ""; hostIP = ""; });
+      dummySystemsConfig = builtins.genAttrs [ "m1s" "nixvm" "vps" ] (_: { tsIP = ""; hostIP = ""; });
       res = if builtins.isFunction f
         then f { systemsConfig = dummySystemsConfig; lib = (import <nixpkgs> {}).lib; }
         else f;
@@ -124,7 +124,7 @@ for host in "${TARGET_HOSTS[@]}"; do
     for stack in $STACK_NAMES; do
       SUBDOMAIN=$(echo "$CONTAINERS_JSON" | jq -r --arg s "$stack" '.[$s].subdomain')
 
-      # If subdomain has a dot (e.g. gatus.m1s, home.pvevm), follow traefik-ext node pattern
+      # If subdomain has a dot (e.g. gatus.m1s, home.nixvm), follow traefik-ext node pattern
       if [[ "$SUBDOMAIN" == *"."* ]]; then
         NODE_SUFFIX="${SUBDOMAIN#*.}"
         SVC_KEY="${stack}-${NODE_SUFFIX}"
@@ -179,7 +179,7 @@ NIX_BUFFER=$(cat <<EOF
   hmStacks.traefik.edgeIngress = {
     nodeAddresses = {
       m1s = systemsConfig.m1s.tsIP;
-      nixos-pveVM = systemsConfig.nixos-pveVM.tsIP;
+      nixvm = systemsConfig.nixvm.tsIP;
       vps = systemsConfig.vps.tsIP;
     };
 

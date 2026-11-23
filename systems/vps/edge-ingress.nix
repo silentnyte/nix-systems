@@ -6,7 +6,7 @@
   hmStacks.traefik.edgeIngress = {
     nodeAddresses = {
       m1s = systemsConfig.m1s.tsIP;
-      nixos-pveVM = systemsConfig.nixos-pveVM.tsIP;
+      nixvm = systemsConfig.nixvm.tsIP;
       vps = systemsConfig.vps.tsIP;
     };
 
@@ -28,7 +28,7 @@
 
       jellyfin = {
         mode = "public";
-        node = "nixos-pveVM";
+        node = "nixvm";
       };
 
       ntfy = {
@@ -38,7 +38,7 @@
 
       syncstorage-rs = {
         mode = "public";
-        node = "nixos-pveVM";
+        node = "nixvm";
         subdomain = "fxsync";
       };
 
@@ -53,13 +53,13 @@
       # --------------------------------------------------------------------------
       loki = {
         mode = "private";
-        node = "nixos-pveVM";
+        node = "nixvm";
         extraRule = "PathPrefix(`/loki/api/v1/push`) || Path(`/ready`)";
       };
 
       prometheus = {
         mode = "private";
-        node = "nixos-pveVM";
+        node = "nixvm";
         extraRule = "PathPrefix(`/api/v1/write`) || Path(`/ready`) || Path(`/-/healthy`)";
       };
 
@@ -68,13 +68,13 @@
       # --------------------------------------------------------------------------
       # actualbudget = {
       #   mode = "blocked";
-      #   node = "nixos-pveVM";
+      #   node = "nixvm";
       #   subdomain = "budget";
       # };
 
       # alertmanager = {
       #   mode = "blocked";
-      #   node = "nixos-pveVM";
+      #   node = "nixvm";
       # };
 
       # blocky = {
@@ -84,12 +84,12 @@
 
       # dynacat = {
       #   mode = "blocked";
-      #   node = "nixos-pveVM";
+      #   node = "nixvm";
       # };
 
       # esphome = {
       #   mode = "blocked";
-      #   node = "nixos-pveVM";
+      #   node = "nixvm";
       #   subdomain = "esphome-build";
       # };
 
@@ -105,15 +105,15 @@
       #   subdomain = "gatus.m1s";
       # };
 
-      # gatus-pvevm = {
+      # gatus-nixvm = {
       #   mode = "blocked";
-      #   node = "nixos-pveVM";
-      #   subdomain = "gatus.pvevm";
+      #   node = "nixvm";
+      #   subdomain = "gatus.nixvm";
       # };
 
       # grafana = {
       #   mode = "blocked";
-      #   node = "nixos-pveVM";
+      #   node = "nixvm";
       # };
 
       # homepage-m1s = {
@@ -122,10 +122,10 @@
       #   subdomain = "home.m1s";
       # };
 
-      # homepage-pvevm = {
+      # homepage-nixvm = {
       #   mode = "blocked";
-      #   node = "nixos-pveVM";
-      #   subdomain = "home.pvevm";
+      #   node = "nixvm";
+      #   subdomain = "home.nixvm";
       # };
 
       # lldap = {
@@ -136,7 +136,7 @@
 
       # n8n = {
       #   mode = "blocked";
-      #   node = "nixos-pveVM";
+      #   node = "nixvm";
       # };
 
       # node-red = {
@@ -146,7 +146,7 @@
 
       # paperless = {
       #   mode = "blocked";
-      #   node = "nixos-pveVM";
+      #   node = "nixvm";
       # };
 
       # zigbee2mqtt = {

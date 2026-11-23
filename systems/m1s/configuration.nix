@@ -73,7 +73,7 @@
     "apps-vops/oidc-observe.yaml"
 
     "apps-vops/oidc-m1s.yaml"
-    "apps-vops/oidc-nixos-pveVM.yaml"
+    "apps-vops/oidc-nixvm.yaml"
   ];
 
   # CONFIG: Enable NixOS System Modules

@@ -8,7 +8,7 @@
 # Examples:
 #   nh-remote m1s
 #   nh-remote m1s --boot
-#   nh-remote nixos-pveVM test
+#   nh-remote nixvm test
 #
 # Underlying command executed:
 #   nh os <action> -H <hostname> \

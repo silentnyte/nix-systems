@@ -58,9 +58,9 @@ in {
         '';
       };
     remote = let
-      remoteHost = systemsConfig.nixos-pveVM.hostIP;
-      # Pin nixos-pveVM's SSH host key to prevent TOFU MITM on remote Borg backups
-      knownHostsFile = pkgs.writeText "borg-known-hosts" "${remoteHost} ${systemsConfig.nixos-pveVM.sshPublicKey}\n";
+      remoteHost = systemsConfig.nixvm.hostIP;
+      # Pin nixvm's SSH host key to prevent TOFU MITM on remote Borg backups
+      knownHostsFile = pkgs.writeText "borg-known-hosts" "${remoteHost} ${systemsConfig.nixvm.sshPublicKey}\n";
     in
       base
       // {

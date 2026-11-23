@@ -16,9 +16,6 @@ _resolve_system_info_file() {
 # Normalize short host aliases to canonical nixosConfiguration names
 normalize_host() {
   case "$1" in
-    pve|pvevm)
-      echo "nixos-pveVM"
-      ;;
     *)
       echo "$1"
       ;;

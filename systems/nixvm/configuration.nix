@@ -15,7 +15,7 @@
 
   # VirtioFS share for persistStorageDir
   fileSystems."${systemInfo.persistStorageDir}" = {
-    device = "nixos-pveVM-persist_storage";
+    device = "nixvm-persist_storage";
     fsType = "virtiofs";
     options = ["defaults" "nofail" "_netdev" "rw"];
     neededForBoot = true;

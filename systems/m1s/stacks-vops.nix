@@ -11,7 +11,7 @@
 with lib; let
   remoteDnsConfig = myLib.getRemoteDNSConfig {
     inherit systemsConfig outputs systemInfo;
-    sourceHosts = ["nixos-pveVM" "vps"];
+    sourceHosts = ["nixvm" "vps"];
     # ipOverrides = {
     #   vps = "192.0.2.1";
     # };
@@ -19,12 +19,12 @@ with lib; let
 
   remoteAutheliaConfig = myLib.getRemoteAutheliaConfig {
     inherit outputs;
-    sourceHosts = ["nixos-pveVM" "vps"];
+    sourceHosts = ["nixvm" "vps"];
   };
 
   remoteLldapConfig = myLib.getRemoteLldapConfig {
     inherit outputs;
-    sourceHosts = ["nixos-pveVM" "vps"];
+    sourceHosts = ["nixvm" "vps"];
   };
 in {
   # CONFIG: Safety Assertion for Domain Conflicts

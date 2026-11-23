@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Hot-reload Traefik TCP dynamic routes on a FRP server host (e.g. VPS)
-# by scraping FRP client proxy domains from one or more source hosts (e.g. m1s, nixos-pveVM)
+# by scraping FRP client proxy domains from one or more source hosts (e.g. m1s, nixvm)
 # using getRemoteFrpConfig without performing a full NixOS system rebuild.
 #
 # Usage:
@@ -9,7 +9,7 @@
 #
 # Examples:
 #   edge-frp-sync vps m1s
-#   edge-frp-sync vps m1s nixos-pveVM
+#   edge-frp-sync vps m1s nixvm
 #
 # Underlying commands executed:
 #   1. Resolves proxy host Tailscale IP (tsIP) via scripts/lib/resolve-host.sh
@@ -31,7 +31,7 @@ by scraping customDomains from frpc proxies configured on <sourceHosts...>.
 
 Arguments:
   <host>             Proxy host running Traefik/FRPS to update (e.g. vps)
-  <sourceHosts...>   Source host(s) running frpc to scrape (e.g. m1s, nixos-pveVM),
+  <sourceHosts...>   Source host(s) running frpc to scrape (e.g. m1s, nixvm),
                      matching the sourceHosts parameter in getRemoteFrpConfig
 
 Options:
@@ -46,8 +46,8 @@ Environment overrides:
 
 Examples:
   edge-frp-sync vps m1s
-  edge-frp-sync vps m1s nixos-pveVM
-  edge-frp-sync --dry-run vps m1s nixos-pveVM
+  edge-frp-sync vps m1s nixvm
+  edge-frp-sync --dry-run vps m1s nixvm
 EOF
 }
 

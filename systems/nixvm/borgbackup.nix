@@ -28,7 +28,7 @@
       ++ dbHooks.paths;
     encryption = {
       mode = "repokey-blake2";
-      passCommand = "cat ${config.sops.secrets."borg-nixos-pveVM/passphrase".path}";
+      passCommand = "cat ${config.sops.secrets."borg-nixvm/passphrase".path}";
     };
     compression = "auto,zstd";
     dateFormat = "+%Y-%m-%dT%H:%M:%S";

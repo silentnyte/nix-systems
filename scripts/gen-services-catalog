@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Generate services-catalog.nix by inspecting cluster nodes (m1s, nixos-pveVM, vps)
+# Generate services-catalog.nix by inspecting cluster nodes (m1s, nixvm, vps)
 # using nix eval.
 #
 # Discovers:
@@ -86,7 +86,7 @@ DATA_JSON=$(nix eval --json --impure --expr '
   let
     flake = builtins.getFlake "'"${NH_FLAKE}"'";
     lib = flake.inputs.nixpkgs.lib;
-    pveHM = flake.nixosConfigurations.nixos-pveVM.config.home-manager.users.vops;
+    nixvmHM = flake.nixosConfigurations.nixvm.config.home-manager.users.vops;
     vpsHM = flake.nixosConfigurations.vps.config.home-manager.users.vops;
     m1sHM = flake.nixosConfigurations.m1s.config.home-manager.users.vops;
 
@@ -112,20 +112,20 @@ DATA_JSON=$(nix eval --json --impure --expr '
 
     cleanDashboardList = list: map cleanDashboardPath list;
 
-    pveClients = pveHM.hmStacks.authelia.oidc.clients or {};
+    nixvmClients = nixvmHM.hmStacks.authelia.oidc.clients or {};
     vpsClients = vpsHM.hmStacks.authelia.oidc.clients or {};
-    mergedClients = pveClients // vpsClients;
+    mergedClients = nixvmClients // vpsClients;
 
-    pveSettings = pveHM.hmStacks.authelia.settings or {};
+    nixvmSettings = nixvmHM.hmStacks.authelia.settings or {};
     vpsSettings = vpsHM.hmStacks.authelia.settings or {};
-    mergedSettings = lib.recursiveUpdate pveSettings vpsSettings;
+    mergedSettings = lib.recursiveUpdate nixvmSettings vpsSettings;
 
     lldapGroups = lib.sort (a: b: a < b) (lib.unique (lib.concatLists (
       lib.mapAttrsToList (_: c:
         if (c.enable or false) && (c.oidc.enable or false)
         then builtins.attrValues (c.oidc.groups or {})
         else []
-      ) pveHM.hmStacks
+      ) nixvmHM.hmStacks
       ++ lib.mapAttrsToList (_: c:
         if (c.enable or false) && (c.oidc.enable or false)
         then builtins.attrValues (c.oidc.groups or {})
@@ -133,7 +133,7 @@ DATA_JSON=$(nix eval --json --impure --expr '
       ) vpsHM.hmStacks
     )));
   in {
-    pveDns = extractDns pveHM "pvevm";
+    nixvmDns = extractDns nixvmHM "nixvm";
     vpsDns = extractDns vpsHM "vps";
     clients = mergedClients;
     settings = mergedSettings;
@@ -163,9 +163,9 @@ O2_BLOCK=$(echo "$DATA_JSON" | jq -r '
   ) | join("\n")
 ')
 
-PVE_DNS_BLOCK=$(echo "$DATA_JSON" | jq -r '
-  .pveDns[] |
-  "    \"\(.).${domain}\" = pveIP;"
+NIXVM_DNS_BLOCK=$(echo "$DATA_JSON" | jq -r '
+  .nixvmDns[] |
+  "    \"\(.).${domain}\" = nixvmIP;"
 ')
 
 VPS_DNS_BLOCK=$(echo "$DATA_JSON" | jq -r '
@@ -245,9 +245,9 @@ NIX_BUFFER=$(cat <<EOF
 }:
 with lib; let
   domain = systemInfo.domain;
-  pveIP = systemsConfig.nixos-pveVM.hostIP;
+  nixvmIP = systemsConfig.nixvm.hostIP;
   vpsIP = systemsConfig.vps.hostIP;
-  pveSubdomain = systemsConfig.nixos-pveVM.subdomain;
+  nixvmSubdomain = systemsConfig.nixvm.subdomain;
   vpsSubdomain = systemsConfig.vps.subdomain;
 
   dashboards = {
@@ -264,11 +264,11 @@ in {
   grafanaDashboards = dashboards.grafana;
   openobserveDashboards = dashboards.openobserve;
 
-  # Static Blocky DNS mappings for remote hosts (nixos-pveVM and vps)
+  # Static Blocky DNS mappings for remote hosts (nixvm and vps)
   dnsMapping = {
-    # nixos-pveVM
-    "*.\${pveSubdomain}.\${domain}" = pveIP;
-${PVE_DNS_BLOCK}
+    # nixvm
+    "*.\${nixvmSubdomain}.\${domain}" = nixvmIP;
+${NIXVM_DNS_BLOCK}
 
     # vps
     "*.\${vpsSubdomain}.\${domain}" = vpsIP;
