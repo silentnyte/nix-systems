@@ -194,6 +194,11 @@ in {
     node-red = {
       enable = true;
       credentialSecret = config.sops.secrets."node-red/credential_secret".path;
+      oidc = {
+        enable = true;
+        clientSecret = config.sops.secrets."node-red/oidc_client_secret".path;
+        clientSecretHash = config.sops.secrets."node-red/oidc_client_secret_hash".path;
+      };
     };
 
     ntfy = {
