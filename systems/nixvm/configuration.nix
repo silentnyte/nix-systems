@@ -79,6 +79,17 @@
     '';
   };
 
+  # Fallback DNS so nixvm can resolve smtp.gmail.com to send email alerts if m1s/blocky is down
+  services.resolved = {
+    enable = true;
+    settings.Resolve.FallbackDNS = [
+      "9.9.9.9"
+      "149.112.112.112"
+      "2620:fe::fe"
+      "2620:fe::9"
+    ];
+  };
+
   # Networking configuration
   networking = {
     inherit (systemInfo) hostName; # Use hostName from flake specialArgs
