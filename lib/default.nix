@@ -457,7 +457,7 @@ lib: pkgs: {
           ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 10 --retry 2 -fsS \
             "''${RESOLVE_FLAGS[@]}" \
             "''${AUTH_HEADER[@]}" \
-            -H "Title: $SERVICE Success: $JOB on ${config.networking.hostName}" \
+            -H "Title: $SERVICE/$JOB (${config.networking.hostName}): Job Succeeded" \
             -H "Tags: white_check_mark,$TAG" -H "Priority: ${toString successPriority}" \
             -d "$SERVICE job '$JOB' on ${config.networking.hostName} completed successfully$DUR." \
             "https://ntfy.${systemInfo.domain}/$TARGET_TOPIC" || true
@@ -466,9 +466,9 @@ lib: pkgs: {
           ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 10 --retry 2 -fsS \
             "''${RESOLVE_FLAGS[@]}" \
             "''${AUTH_HEADER[@]}" \
-            -H "Title: $SERVICE Failure: $JOB on ${config.networking.hostName}" \
+            -H "Title: $SERVICE/$JOB (${config.networking.hostName}): Job Failed (exit $STATUS)" \
             -H "Tags: warning,$TAG" -H "Priority: ${toString failurePriority}" \
-            -d "$SERVICE job '$JOB' on ${config.networking.hostName} failed with exit code $STATUS after$DUR." \
+            -d "$SERVICE job '$JOB' on ${config.networking.hostName} failed with exit code $STATUS$DUR." \
             "https://ntfy.${systemInfo.domain}/$TARGET_TOPIC" || true
         fi
       '';
