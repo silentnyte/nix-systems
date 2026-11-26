@@ -106,6 +106,28 @@ in {
 
     gatus = {
       enable = true;
+      # Cross-host peer check: alert via local ntfy if nixvm Gatus loses comms or goes down
+      extraEndpoints = [
+        {
+          name = "Gatus (nixvm)";
+          group = "Observability";
+          url = "https://gatus.nixvm.${systemInfo.domain}/health";
+          conditions = [
+            "[STATUS] == 200"
+            "[BODY].status == UP"
+          ];
+          alerts = [
+            {
+              type = "ntfy";
+              description = "\nGatus (nixvm)";
+              "provider-override" = {
+                topic = "alerts-urgent";
+                priority = 5;
+              };
+            }
+          ];
+        }
+      ];
     };
 
     homeassistant = {

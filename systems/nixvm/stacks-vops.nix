@@ -33,6 +33,12 @@ in {
     common = {
       authUrl = "https://auth.${systemInfo.domain}";
       ntfyUrl = "https://ntfy.${systemInfo.domain}";
+      smtp = {
+        host = "smtp.gmail.com";
+        username = config.sops.secrets."smtp/username".path;
+        password = config.sops.secrets."smtp/password".path;
+        fromAddress = config.sops.secrets."smtp/from_address".path;
+      };
     };
 
     actualbudget = {
@@ -92,17 +98,24 @@ in {
     gatus = {
       enable = true;
       ntfyAlertToken = config.sops.secrets."ntfy/ntfy_alert_token".path;
-      # extraEndpoints = [
-      #   {
-      #     name = "CrowdSec LAPI (m1s)";
-      #     group = "Security";
-      #     url = "https://crowdsec.m1s.${systemInfo.domain}/health";
-      #     conditions = [
-      #       "[STATUS] == 200"
-      #       "[BODY].status == up"
-      #     ];
-      #   }
-      # ];
+      # Cross-host peer check: email if m1s Gatus loses comms or goes down (ntfy also lives on m1s)
+      extraEndpoints = [
+        {
+          name = "Gatus (m1s)";
+          group = "Observability";
+          url = "https://gatus.m1s.${systemInfo.domain}/health";
+          conditions = [
+            "[STATUS] == 200"
+            "[BODY].status == UP"
+          ];
+          alerts = [
+            {
+              type = "email";
+              description = "\nGatus (m1s)";
+            }
+          ];
+        }
+      ];
     };
 
     grafana = {
