@@ -20,7 +20,8 @@
       extraFlags = ["--sleep-idle-seconds" "600"];
       extraEnv = {
         LLAMA_ARG_FLASH_ATTN = "on";
-        LLAMA_ARG_CTX_SIZE = "32768";
+        # LLAMA_ARG_CTX_SIZE overrides values in presets.ini
+        # LLAMA_ARG_CTX_SIZE = "32768";
       };
       hf_token = config.sops.secrets."llama-cpp/hf_token".path;
     };
