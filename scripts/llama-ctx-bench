@@ -1,0 +1,835 @@
+#!/usr/bin/env python3
+"""Benchmark llama.cpp context limits, VRAM footprint, --fit behavior, and throughput.
+
+Runs disposable rootless Podman containers against locally cached GGUF models
+(under /home/vops/stacks/data/llama-cpp/{cache,models} by default) and prints a
+table + recommendation report to help tune `ctx-size` and KV cache settings.
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from typing import Optional
+
+DEFAULT_USER = "vops"
+DEFAULT_DATA_DIR = "/home/vops/stacks/data/llama-cpp"
+DEFAULT_CTX_LIST = "16k,32k,64k,96k,128k,160k,192k,224k,256k"
+DEFAULT_PORT = 18080
+
+
+@dataclass
+class ModelCandidate:
+    name: str
+    gguf_path: str
+    mmproj_path: Optional[str]
+    mount_host_dir: str
+    mount_container_dir: str
+    size_bytes: int
+
+    @property
+    def container_gguf(self) -> str:
+        rel = os.path.relpath(self.gguf_path, self.mount_host_dir)
+        return f"{self.mount_container_dir}/{rel}"
+
+    @property
+    def container_mmproj(self) -> Optional[str]:
+        if not self.mmproj_path:
+            return None
+        rel = os.path.relpath(self.mmproj_path, self.mount_host_dir)
+        return f"{self.mount_container_dir}/{rel}"
+
+
+@dataclass
+class BenchResult:
+    ctx_req: int
+    ctx_actual: Optional[int]
+    kv_type: str
+    mmproj: bool
+    status: str
+    fit_status: str
+    vram_used_mib: Optional[int]
+    vram_free_mib: Optional[int]
+    vram_total_mib: Optional[int]
+    vram_after_mib: Optional[int]
+    offloaded: str
+    kv_mib: Optional[float]
+    compute_mib: Optional[float]
+    n_ctx_train: Optional[int]
+    decode_tps: Optional[float]
+    prefill_tps: Optional[float]
+    stress_prompt_n: Optional[int]
+    note: str = ""
+
+
+class ActiveContainer:
+    """Tracks the active container name so signals/exceptions always clean up."""
+
+    def __init__(self, target_user: str) -> None:
+        self.target_user = target_user
+        self.name: Optional[str] = None
+
+    def cleanup(self) -> None:
+        if not self.name:
+            return
+        cmd = wrap_user(["podman", "rm", "-f", self.name], self.target_user)
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        self.name = None
+
+
+def wrap_user(cmd: list[str], target_user: str) -> list[str]:
+    if target_user and target_user != getpass.getuser():
+        return ["sudo", "-u", target_user, "--", *cmd]
+    return cmd
+
+
+def run_cmd(
+    cmd: list[str],
+    target_user: str = "",
+    check: bool = False,
+    env: Optional[dict[str, str]] = None,
+) -> subprocess.CompletedProcess[str]:
+    full = wrap_user(cmd, target_user)
+    return subprocess.run(full, text=True, capture_output=True, check=check, env=env)
+
+
+def query_gpu() -> tuple[str, Optional[int], Optional[int], Optional[int]]:
+    """Return (gpu_name, used_mib, free_mib, total_mib) handling WSL2 and native Linux."""
+    env = os.environ.copy()
+    if os.path.exists("/usr/lib/wsl/lib/nvidia-smi"):
+        bin_path = "/usr/lib/wsl/lib/nvidia-smi"
+        existing = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = f"/usr/lib/wsl/lib:{existing}" if existing else "/usr/lib/wsl/lib"
+    else:
+        bin_path = "nvidia-smi"
+
+    res = subprocess.run(
+        [
+            bin_path,
+            "--query-gpu=name,memory.used,memory.free,memory.total",
+            "--format=csv,noheader,nounits",
+        ],
+        text=True,
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        return ("Unknown GPU", None, None, None)
+
+    parts = [p.strip() for p in res.stdout.strip().splitlines()[0].split(",")]
+    if len(parts) < 4:
+        return (parts[0], None, None, None)
+    try:
+        return (parts[0], int(parts[1]), int(parts[2]), int(parts[3]))
+    except ValueError:
+        return (parts[0], None, None, None)
+
+
+def parse_ctx_token(tok: str) -> int:
+    s = tok.strip().lower()
+    if s.endswith("k"):
+        return int(float(s[:-1]) * 1024)
+    return int(s)
+
+
+def detect_image(target_user: str) -> Optional[str]:
+    res = run_cmd(
+        ["podman", "images", "--format", "{{.Repository}}:{{.Tag}}"],
+        target_user=target_user,
+    )
+    if res.returncode != 0:
+        return None
+    candidates = [
+        line.strip()
+        for line in res.stdout.splitlines()
+        if "llama.cpp:server" in line and "<none>" not in line
+    ]
+    return candidates[0] if candidates else None
+
+
+def discover_models(data_dir: str, target_user: str) -> list[ModelCandidate]:
+    """Discover downloaded GGUF models under <data_dir>/cache and <data_dir>/models."""
+    py_probe = r"""
+import json, os, sys
+
+data_dir = sys.argv[1]
+results = []
+
+def scan_root(root, container_mount):
+    if not os.path.isdir(root):
+        return
+    for dirpath, _, filenames in os.walk(root):
+        ggufs = sorted(f for f in filenames if f.endswith(".gguf"))
+        if not ggufs:
+            continue
+        mmprojs = [f for f in ggufs if "mmproj" in f.lower()]
+        models = [f for f in ggufs if "mmproj" not in f.lower()]
+        mmproj_path = os.path.join(dirpath, mmprojs[0]) if mmprojs else None
+        for m in models:
+            full = os.path.join(dirpath, m)
+            try:
+                size = os.path.getsize(os.path.realpath(full))
+            except OSError:
+                size = 0
+            results.append({
+                "name": m,
+                "gguf_path": full,
+                "mmproj_path": mmproj_path,
+                "mount_host_dir": root,
+                "mount_container_dir": container_mount,
+                "size_bytes": size,
+            })
+
+scan_root(os.path.join(data_dir, "cache"), "/cache")
+scan_root(os.path.join(data_dir, "models"), "/models")
+print(json.dumps(results))
+"""
+    res = run_cmd(["python3", "-c", py_probe, data_dir], target_user=target_user)
+    if res.returncode != 0:
+        raise RuntimeError(f"Failed to scan {data_dir} as {target_user}: {res.stderr.strip()}")
+    raw = json.loads(res.stdout or "[]")
+    return [ModelCandidate(**item) for item in raw]
+
+
+def resolve_model(
+    model_arg: Optional[str],
+    data_dir: str,
+    target_user: str,
+) -> ModelCandidate:
+    candidates = discover_models(data_dir, target_user)
+
+    if model_arg and os.path.isabs(model_arg):
+        # Support passing an explicit GGUF path directly.
+        parent = os.path.dirname(model_arg)
+        # If inside HF cache snapshots/<hash>/file.gguf, mount the cache root so relative blob symlinks resolve.
+        cache_dir = os.path.join(data_dir, "cache")
+        if model_arg.startswith(cache_dir + os.sep):
+            mount_host, mount_ct = cache_dir, "/cache"
+        else:
+            mount_host, mount_ct = parent, "/models"
+        # Look for sibling mmproj in the same directory.
+        probe = run_cmd(
+            [
+                "python3",
+                "-c",
+                "import os, sys, json; d=sys.argv[1]; "
+                "mm=[f for f in sorted(os.listdir(d)) if f.endswith('.gguf') and 'mmproj' in f.lower()]; "
+                "sz=os.path.getsize(os.path.realpath(sys.argv[2])); "
+                "print(json.dumps({'mm': os.path.join(d, mm[0]) if mm else None, 'sz': sz}))",
+                parent,
+                model_arg,
+            ],
+            target_user=target_user,
+        )
+        if probe.returncode != 0:
+            raise RuntimeError(f"Cannot inspect model path {model_arg}: {probe.stderr.strip()}")
+        info = json.loads(probe.stdout)
+        return ModelCandidate(
+            name=os.path.basename(model_arg),
+            gguf_path=model_arg,
+            mmproj_path=info["mm"],
+            mount_host_dir=mount_host,
+            mount_container_dir=mount_ct,
+            size_bytes=info["sz"],
+        )
+
+    if not candidates:
+        raise RuntimeError(f"No .gguf models found under {data_dir}/{{cache,models}}")
+
+    if not model_arg:
+        if len(candidates) == 1:
+            return candidates[0]
+        names = "\n  - ".join(c.name for c in candidates)
+        raise RuntimeError(f"Multiple models found; specify --model <substring>:\n  - {names}")
+
+    needle = model_arg.lower()
+    matches = [c for c in candidates if needle in c.name.lower() or needle in c.gguf_path.lower()]
+    if not matches:
+        names = "\n  - ".join(c.name for c in candidates)
+        raise RuntimeError(f"No model matched '{model_arg}'. Available:\n  - {names}")
+    if len(matches) > 1:
+        names = "\n  - ".join(c.name for c in matches)
+        raise RuntimeError(f"Ambiguous --model '{model_arg}'. Matches:\n  - {names}")
+    return matches[0]
+
+
+def http_json(url: str, payload: Optional[dict] = None, timeout: int = 30) -> dict:
+    data = json.dumps(payload).encode() if payload is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(url, data=data, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode())
+
+
+def wait_ready(port: int, container_name: str, target_user: str, timeout_s: int = 90) -> bool:
+    deadline = time.time() + timeout_s
+    health_url = f"http://127.0.0.1:{port}/health"
+    while time.time() < deadline:
+        running = run_cmd(
+            ["podman", "inspect", "-f", "{{.State.Running}}", container_name],
+            target_user=target_user,
+        )
+        if running.returncode != 0 or running.stdout.strip().lower() != "true":
+            return False
+        try:
+            with urllib.request.urlopen(health_url, timeout=2) as resp:
+                if resp.status == 200:
+                    return True
+        except (urllib.error.URLError, TimeoutError, OSError):
+            pass
+        time.sleep(1)
+    return False
+
+
+def parse_logs(logs: str) -> tuple[str, str, Optional[float], Optional[float], Optional[int], str]:
+    """Extract (fit_status, offloaded, kv_mib, compute_mib, n_ctx_train, error_note)."""
+    fit_status = "OFF"
+    if "common_fit_params: successfully fit" in logs:
+        fit_status = "PASS"
+    elif "common_fit_params: failed to fit" in logs:
+        fit_status = "WARN"
+    elif "common_fit_params:" in logs:
+        fit_status = "ADJUST"
+
+    offloaded = "?"
+    m_off = re.findall(r"load_tensors: offloaded (\d+/\d+) layers to GPU", logs)
+    if m_off:
+        offloaded = m_off[-1]
+
+    # Prefer llama-server's structured status_change JSON memory report (accurate for dense,
+    # SWA, and hybrid/recurrent architectures like Gemma 4, Qwen 3.5, MiMo-V2.6, and Phi-4).
+    kv_mib: Optional[float] = None
+    compute_mib: Optional[float] = None
+    m_mem = re.findall(r'"memory"\s*:\s*(\{.*?"devices"\s*:\s*\[.*?\]\})', logs)
+    if m_mem:
+        try:
+            mem_obj = json.loads(m_mem[-1])
+            for dev in mem_obj.get("devices", []):
+                if dev.get("name") == "CUDA0":
+                    ctx_b = dev.get("context")
+                    comp_b = dev.get("compute")
+                    if isinstance(ctx_b, (int, float)) and ctx_b > 0:
+                        kv_mib = ctx_b / (1024 * 1024)
+                    if isinstance(comp_b, (int, float)) and comp_b > 0:
+                        compute_mib = comp_b / (1024 * 1024)
+                    break
+        except json.JSONDecodeError:
+            pass
+
+    # Fallback to buffer log lines after the final `load_tensors: offloaded`
+    post_load = logs.split("load_tensors: offloaded")[-1] if "load_tensors: offloaded" in logs else logs
+    if kv_mib is None:
+        kv_vals = [
+            float(x)
+            for x in re.findall(r"CUDA0 (?:KV|recurrent) buffer size\s*=\s*([0-9.]+)\s*MiB", post_load)
+            if float(x) > 0
+        ]
+        kv_mib = sum(kv_vals) if kv_vals else None
+
+    if compute_mib is None:
+        comp_vals = [
+            float(x)
+            for x in re.findall(r"sched_reserve:\s+CUDA0 compute buffer size\s*=\s*([0-9.]+)\s*MiB", post_load)
+            if float(x) > 0
+        ]
+        compute_mib = comp_vals[-1] if comp_vals else None
+
+    m_train = re.search(r"n_ctx_train\s*=\s*(\d+)", logs)
+    n_ctx_train = int(m_train.group(1)) if m_train else None
+
+    note = ""
+    if "out of memory" in logs.lower() or "cudamalloc failed" in logs.lower():
+        note = "CUDA OOM"
+    elif "ggml_abort" in logs or "fatal error" in logs:
+        note = "ggml_abort (try --kv q8_0:f16 or f16)"
+    elif "common_fit_params: failed to fit" in logs:
+        note = "exceeds --fit budget"
+
+    return fit_status, offloaded, kv_mib, compute_mib, n_ctx_train, note
+
+
+def run_benchmark_case(
+    args: argparse.Namespace,
+    model: ModelCandidate,
+    image: str,
+    ctx: int,
+    kv_type: str,
+    use_mmproj: bool,
+    tracker: ActiveContainer,
+) -> BenchResult:
+    cname = f"llama-ctx-bench-{os.getpid()}"
+    tracker.cleanup()
+    tracker.name = cname
+
+    kv_k, kv_v = kv_type.split(":", 1) if ":" in kv_type else (kv_type, kv_type)
+    cmd = [
+        "podman",
+        "run",
+        "-d",
+        "--name",
+        cname,
+        "--device",
+        args.device,
+        "--group-add",
+        "keep-groups",
+        "-p",
+        f"127.0.0.1:{args.port}:8080",
+        "-v",
+        f"{model.mount_host_dir}:{model.mount_container_dir}:ro",
+        image,
+        "-m",
+        model.container_gguf,
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080",
+        "-c",
+        str(ctx),
+        "-np",
+        str(args.parallel),
+        "-ngl",
+        args.ngl,
+        "--flash-attn",
+        args.flash_attn,
+        "--cache-type-k",
+        kv_k,
+        "--cache-type-v",
+        kv_v,
+        "--verbose",
+    ]
+    if args.fit == "on":
+        cmd += ["--fit", "on", "--fit-target", str(args.fit_target)]
+    else:
+        cmd += ["--fit", "off"]
+
+    if use_mmproj and model.container_mmproj:
+        cmd += ["--mmproj", model.container_mmproj]
+
+    start_res = run_cmd(cmd, target_user=args.user)
+    if start_res.returncode != 0:
+        tracker.cleanup()
+        return BenchResult(
+            ctx_req=ctx,
+            ctx_actual=None,
+            kv_type=kv_type,
+            mmproj=use_mmproj,
+            status="START_ERR",
+            fit_status="ERR",
+            vram_used_mib=None,
+            vram_free_mib=None,
+            vram_total_mib=None,
+            vram_after_mib=None,
+            offloaded="?",
+            kv_mib=None,
+            compute_mib=None,
+            n_ctx_train=None,
+            decode_tps=None,
+            prefill_tps=None,
+            stress_prompt_n=None,
+            note=start_res.stderr.strip().splitlines()[-1] if start_res.stderr.strip() else "podman run failed",
+        )
+
+    ready = wait_ready(args.port, cname, args.user, timeout_s=args.startup_timeout)
+    log_res = run_cmd(["podman", "logs", cname], target_user=args.user)
+    logs = log_res.stdout + log_res.stderr
+    fit_status, offloaded, kv_mib, compute_mib, n_ctx_train, note = parse_logs(logs)
+    if args.fit == "off":
+        fit_status = "OFF"
+
+    if not ready:
+        tracker.cleanup()
+        return BenchResult(
+            ctx_req=ctx,
+            ctx_actual=None,
+            kv_type=kv_type,
+            mmproj=use_mmproj,
+            status="FAILED",
+            fit_status=fit_status,
+            vram_used_mib=None,
+            vram_free_mib=None,
+            vram_total_mib=None,
+            vram_after_mib=None,
+            offloaded=offloaded,
+            kv_mib=kv_mib,
+            compute_mib=compute_mib,
+            n_ctx_train=n_ctx_train,
+            decode_tps=None,
+            prefill_tps=None,
+            stress_prompt_n=None,
+            note=note or "server failed to become ready",
+        )
+
+    props = http_json(f"http://127.0.0.1:{args.port}/props", timeout=10)
+    ctx_actual = props.get("default_generation_settings", {}).get("n_ctx")
+    _, vram_used, vram_free, vram_total = query_gpu()
+
+    decode_tps: Optional[float] = None
+    prefill_tps: Optional[float] = None
+    stress_prompt_n: Optional[int] = None
+    vram_after = vram_used
+
+    if not args.no_decode:
+        chat_url = f"http://127.0.0.1:{args.port}/v1/chat/completions"
+        try:
+            # Warmup request
+            http_json(
+                chat_url,
+                {
+                    "model": "bench",
+                    "messages": [{"role": "user", "content": "Hi"}],
+                    "max_tokens": 8,
+                    "temperature": 0,
+                },
+                timeout=60,
+            )
+            if args.stress_tokens > 0:
+                target_toks = min(args.stress_tokens, max(1024, (ctx_actual or ctx) - 512))
+                chunk = (
+                    "The quick brown fox jumps over the lazy dog while analyzing "
+                    "NixOS module configurations and container memory budgets in detail. "
+                )
+                # ~27 tokens per indexed chunk
+                reps = max(1, target_toks // 27)
+                prompt = "".join(f"[{i}] {chunk}" for i in range(reps)) + "\n\nReply with only DONE."
+                resp = http_json(
+                    chat_url,
+                    {
+                        "model": "bench",
+                        "messages": [{"role": "user", "content": prompt}],
+                        "max_tokens": 32,
+                        "temperature": 0,
+                    },
+                    timeout=args.stress_timeout,
+                )
+                timings = resp.get("timings", {})
+                stress_prompt_n = timings.get("prompt_n")
+                prefill_tps = timings.get("prompt_per_second")
+                decode_tps = timings.get("predicted_per_second")
+            else:
+                resp = http_json(
+                    chat_url,
+                    {
+                        "model": "bench",
+                        "messages": [
+                            {"role": "user", "content": "Count from 1 to 30 separated by spaces."}
+                        ],
+                        "max_tokens": 64,
+                        "temperature": 0,
+                    },
+                    timeout=90,
+                )
+                timings = resp.get("timings", {})
+                decode_tps = timings.get("predicted_per_second")
+            _, vram_after, _, _ = query_gpu()
+        except Exception as exc:  # noqa: BLE001
+            note = f"gen error: {exc}"
+
+    notes: list[str] = [note] if note else []
+    if n_ctx_train and ctx_actual and ctx_actual > n_ctx_train:
+        notes.append(f"> n_ctx_train ({n_ctx_train // 1024}K)")
+    if vram_free is not None and vram_free < 128:
+        notes.append("near VRAM ceiling (WDDM spill risk)")
+    note = "; ".join(notes)
+
+    tracker.cleanup()
+    return BenchResult(
+        ctx_req=ctx,
+        ctx_actual=ctx_actual,
+        kv_type=kv_type,
+        mmproj=use_mmproj,
+        status="READY",
+        fit_status=fit_status,
+        vram_used_mib=vram_used,
+        vram_free_mib=vram_free,
+        vram_total_mib=vram_total,
+        vram_after_mib=vram_after,
+        offloaded=offloaded,
+        kv_mib=kv_mib,
+        compute_mib=compute_mib,
+        n_ctx_train=n_ctx_train,
+        decode_tps=decode_tps,
+        prefill_tps=prefill_tps,
+        stress_prompt_n=stress_prompt_n,
+        note=note,
+    )
+
+
+def format_report(
+    gpu_name: str,
+    gpu_idle: tuple[Optional[int], Optional[int], Optional[int]],
+    model: ModelCandidate,
+    image: str,
+    args: argparse.Namespace,
+    results: list[BenchResult],
+) -> str:
+    lines: list[str] = []
+    idle_used, idle_free, idle_total = gpu_idle
+    n_ctx_train = next((r.n_ctx_train for r in results if r.n_ctx_train), None)
+
+    lines.append("# llama.cpp Context Limit Benchmark Report")
+    lines.append("")
+    fmt_mib = lambda v: str(v) if v is not None else "?"
+    lines.append(
+        f"- **GPU:** {gpu_name} ({fmt_mib(idle_total)} MiB total, "
+        f"{fmt_mib(idle_free)} MiB free idle, {fmt_mib(idle_used)} MiB used idle)"
+    )
+    lines.append(f"- **Model:** `{model.name}` ({model.size_bytes / (1024**3):.2f} GiB)" + (f", `n_ctx_train = {n_ctx_train}`" if n_ctx_train else ""))
+    if model.mmproj_path:
+        lines.append(f"- **Multimodal projector:** `{os.path.basename(model.mmproj_path)}`")
+    lines.append(f"- **Image:** `{image}`")
+    lines.append(
+        f"- **Flags:** `-np {args.parallel} -ngl {args.ngl} --flash-attn {args.flash_attn} "
+        f"--fit {args.fit}" + (f" --fit-target {args.fit_target}" if args.fit == "on" else "") + "`"
+    )
+    lines.append("")
+
+    has_stress = any(r.stress_prompt_n for r in results)
+    if has_stress:
+        headers = ["ctx (props)", "KV", "mmproj", "VRAM Used", "Free", "KV+Comp", "--fit", "Prefill", "Decode", "Notes"]
+    else:
+        headers = ["ctx (props)", "KV", "mmproj", "VRAM Used", "Free", "KV+Comp", "--fit", "Decode", "Notes"]
+
+    rows: list[list[str]] = []
+    for r in results:
+        if r.ctx_actual is None:
+            ctx_col = f"{r.ctx_req} ({r.status})"
+        elif r.ctx_actual != r.ctx_req:
+            ctx_col = f"{r.ctx_req} -> {r.ctx_actual}"
+        else:
+            ctx_col = f"{r.ctx_actual} ({r.ctx_actual // 1024}K)"
+
+        vram_col = f"{r.vram_used_mib} MiB" if r.vram_used_mib is not None else "-"
+        if r.vram_after_mib is not None and r.vram_used_mib is not None and (r.vram_after_mib - r.vram_used_mib) >= 8:
+            vram_col += f" (+{r.vram_after_mib - r.vram_used_mib})"
+        free_col = f"{r.vram_free_mib} MiB" if r.vram_free_mib is not None else "-"
+        if r.kv_mib is not None and r.compute_mib is not None:
+            buf_col = f"{r.kv_mib + r.compute_mib:.0f} MiB"
+        else:
+            buf_col = "-"
+        dec_col = f"{r.decode_tps:.1f} t/s" if r.decode_tps is not None else "-"
+
+        if has_stress:
+            pre_col = (
+                f"{r.prefill_tps:.0f} t/s ({r.stress_prompt_n // 1000}K)"
+                if r.prefill_tps is not None and r.stress_prompt_n
+                else "-"
+            )
+            rows.append([ctx_col, r.kv_type, "yes" if r.mmproj else "no", vram_col, free_col, buf_col, r.fit_status, pre_col, dec_col, r.note])
+        else:
+            rows.append([ctx_col, r.kv_type, "yes" if r.mmproj else "no", vram_col, free_col, buf_col, r.fit_status, dec_col, r.note])
+
+    lines.append("| " + " | ".join(headers) + " |")
+    lines.append("| " + " | ".join(["---"] * len(headers)) + " |")
+    for row in rows:
+        lines.append("| " + " | ".join(row) + " |")
+
+    lines.append("")
+    lines.append("## Recommendations")
+    groups: dict[tuple[str, bool], list[BenchResult]] = {}
+    for r in results:
+        groups.setdefault((r.kv_type, r.mmproj), []).append(r)
+
+    for (kv_type, mmproj), grp in groups.items():
+        ready = [r for r in grp if r.status == "READY" and r.ctx_actual is not None]
+        label = f"`kv={kv_type}`, `mmproj={'on' if mmproj else 'off'}`"
+        if not ready:
+            lines.append(f"- **{label}:** No context size started cleanly.")
+            continue
+
+        in_train = [r for r in ready if not (r.n_ctx_train and (r.ctx_actual or 0) > r.n_ctx_train)]
+        passing = [r for r in in_train if r.fit_status in ("PASS", "OFF") and (r.vram_free_mib or 0) >= 512]
+        comfortable = [r for r in passing if (r.vram_free_mib or 0) >= 1024]
+
+        # Estimate MiB per 32K from first two READY points with different ctx
+        slope_str = ""
+        by_ctx = sorted({r.ctx_actual: r for r in ready if r.vram_used_mib is not None}.values(), key=lambda x: x.ctx_actual or 0)
+        if len(by_ctx) >= 2:
+            a, b = by_ctx[0], by_ctx[1]
+            if a.ctx_actual and b.ctx_actual and b.ctx_actual > a.ctx_actual and a.vram_used_mib and b.vram_used_mib:
+                per_32k = (b.vram_used_mib - a.vram_used_mib) / ((b.ctx_actual - a.ctx_actual) / 32768)
+                slope_str = f" (~`+{per_32k:.0f} MiB` per 32K ctx)"
+
+        if comfortable:
+            best = max(comfortable, key=lambda r: r.ctx_actual or 0)
+            lines.append(
+                f"- **{label}:** Recommended **`ctx-size = {best.ctx_actual}`** ({best.ctx_actual // 1024}K) "
+                f"— `{best.vram_used_mib} MiB` used, `{best.vram_free_mib} MiB` free{slope_str}."
+            )
+        elif passing:
+            best = max(passing, key=lambda r: r.ctx_actual or 0)
+            lines.append(
+                f"- **{label}:** Max passing **`ctx-size = {best.ctx_actual}`** ({best.ctx_actual // 1024}K) "
+                f"— `{best.vram_used_mib} MiB` used, `{best.vram_free_mib} MiB` free (tight headroom){slope_str}."
+            )
+        else:
+            lines.append(f"- **{label}:** All tested contexts exceeded `--fit` / headroom threshold{slope_str}.")
+
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Sweep llama.cpp context limits via rootless Podman and report VRAM/fit/speed.",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    parser.add_argument("--list", action="store_true", help="List discovered GGUF models and exit.")
+    parser.add_argument("-m", "--model", help="Model filename substring or absolute path to .gguf.")
+    parser.add_argument(
+        "-c",
+        "--ctx",
+        default=None,
+        help=f"Comma-separated context sizes (supports 'k' suffix, e.g. 8k,16k,32k). Default: {DEFAULT_CTX_LIST} (auto-capped at model n_ctx_train).",
+    )
+    parser.add_argument(
+        "--kv",
+        default="q8_0",
+        help="Comma-separated KV cache quant types (e.g. q8_0, q8_0:f16 for asymmetric K:V, or q8_0,q4_0).",
+    )
+    parser.add_argument(
+        "--mmproj",
+        choices=["auto", "on", "off", "both"],
+        default="auto",
+        help="Multimodal projector mode: auto (use if present), on, off, or both (compare).",
+    )
+    parser.add_argument("--fit", choices=["on", "off"], default="on", help="Enable llama.cpp --fit.")
+    parser.add_argument("--fit-target", type=int, default=256, help="VRAM margin in MiB for --fit-target.")
+    parser.add_argument("--ngl", default="all", help="Value for -ngl / --n-gpu-layers.")
+    parser.add_argument("-np", "--parallel", type=int, default=1, help="Number of parallel slots (-np).")
+    parser.add_argument("--flash-attn", default="on", help="Value for --flash-attn.")
+    parser.add_argument("--device", default="nvidia.com/gpu=all", help="GPU device passed to podman --device.")
+    parser.add_argument("--image", help="Container image (auto-detects local llama.cpp:server-* image if omitted).")
+    parser.add_argument("--user", default=DEFAULT_USER, help="User owning rootless Podman and model cache ('' for current).")
+    parser.add_argument("--data-dir", default=DEFAULT_DATA_DIR, help="Host llama-cpp data directory containing cache/ and models/.")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Localhost port bound for temporary test server.")
+    parser.add_argument("--no-decode", action="store_true", help="Skip generation sanity check (faster VRAM-only sweep).")
+    parser.add_argument(
+        "--stress-tokens",
+        type=int,
+        default=0,
+        help="Send a synthetic long prompt of ~N tokens per case to test prefill speed & dynamic VRAM.",
+    )
+    parser.add_argument("--startup-timeout", type=int, default=90, help="Seconds to wait for /health per case.")
+    parser.add_argument("--stress-timeout", type=int, default=300, help="Seconds to wait for long-prompt completion.")
+    parser.add_argument("-o", "--output", help="Optional path to save the Markdown report.")
+    args = parser.parse_args()
+
+    if args.list:
+        models = discover_models(args.data_dir, args.user)
+        if not models:
+            print(f"No .gguf models found under {args.data_dir}/{{cache,models}}")
+            return 1
+        for m in models:
+            mm = f" + {os.path.basename(m.mmproj_path)}" if m.mmproj_path else ""
+            print(f"- {m.name} ({m.size_bytes / (1024**3):.2f} GiB){mm}\n  {m.gguf_path}")
+        return 0
+
+    try:
+        model = resolve_model(args.model, args.data_dir, args.user)
+    except RuntimeError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    image = args.image or detect_image(args.user)
+    if not image:
+        print("Error: No local llama.cpp:server-* image found; pass --image explicitly.", file=sys.stderr)
+        return 1
+
+    custom_ctx = args.ctx is not None
+    ctx_raw = args.ctx if custom_ctx else DEFAULT_CTX_LIST
+    ctx_values = [parse_ctx_token(t) for t in ctx_raw.split(",") if t.strip()]
+    kv_values = [t.strip() for t in args.kv.split(",") if t.strip()]
+
+    if args.mmproj == "both":
+        mmproj_modes = [True, False] if model.mmproj_path else [False]
+    elif args.mmproj == "on":
+        if not model.mmproj_path:
+            print("Error: --mmproj on requested, but no companion mmproj*.gguf found.", file=sys.stderr)
+            return 1
+        mmproj_modes = [True]
+    elif args.mmproj == "off":
+        mmproj_modes = [False]
+    else:
+        mmproj_modes = [bool(model.mmproj_path)]
+
+    gpu_name, idle_used, idle_free, idle_total = query_gpu()
+    if idle_used is not None and idle_used > 1024:
+        print(
+            f"Warning: GPU already has {idle_used} MiB in use (is llama-cpp.service loaded?). "
+            "VRAM measurements may be skewed.",
+            file=sys.stderr,
+        )
+
+    tracker = ActiveContainer(args.user)
+
+    def handle_sig(signum: int, _frame: object) -> None:
+        print(f"\nInterrupted (signal {signum}); cleaning up container...", file=sys.stderr)
+        tracker.cleanup()
+        sys.exit(130)
+
+    signal.signal(signal.SIGINT, handle_sig)
+    signal.signal(signal.SIGTERM, handle_sig)
+
+    results: list[BenchResult] = []
+    total_cases = len(kv_values) * len(mmproj_modes) * len(ctx_values)
+    idx = 0
+    known_ctx_train: Optional[int] = None
+
+    try:
+        for kv_type in kv_values:
+            for use_mmproj in mmproj_modes:
+                for ctx in ctx_values:
+                    idx += 1
+                    if not custom_ctx and known_ctx_train and ctx > known_ctx_train:
+                        print(
+                            f"[{idx}/{total_cases}] Skipping ctx={ctx} ({ctx // 1024}K) > model n_ctx_train={known_ctx_train} "
+                            "(pass --ctx explicitly to test above native context).",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        continue
+                    print(
+                        f"[{idx}/{total_cases}] Testing {model.name} | ctx={ctx} ({ctx // 1024}K) | "
+                        f"kv={kv_type} | mmproj={'on' if use_mmproj else 'off'}...",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    res = run_benchmark_case(args, model, image, ctx, kv_type, use_mmproj, tracker)
+                    if res.n_ctx_train:
+                        known_ctx_train = res.n_ctx_train
+                    results.append(res)
+                    print(
+                        f"    -> {res.status} | props.n_ctx={res.ctx_actual} | "
+                        f"VRAM={res.vram_used_mib} MiB ({res.vram_free_mib} free) | fit={res.fit_status}"
+                        + (f" | decode={res.decode_tps:.1f} t/s" if res.decode_tps else "")
+                        + (f" | {res.note}" if res.status != "READY" and res.note else ""),
+                        file=sys.stderr,
+                        flush=True,
+                    )
+    finally:
+        tracker.cleanup()
+
+    report = format_report(gpu_name, (idle_used, idle_free, idle_total), model, image, args, results)
+    print()
+    print(report, end="")
+
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as f:
+            f.write(report)
+        print(f"Saved report to {args.output}", file=sys.stderr)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

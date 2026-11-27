@@ -163,6 +163,7 @@ nixos-rebuild dry-build --flake .#<hostname>
 | [`edge-frp-sync`](scripts/edge-frp-sync) | Scrapes remote `frpc` proxy domains via `getRemoteFrpConfig` and hot-reloads `10-frp-routes.yml` over Tailscale SSH. |
 | [`inspect-container`](scripts/inspect-container) | Audits running rootless Podman/Docker container UIDs, mount ownership, and healthcheck status. |
 | [`inspect-container-image`](scripts/inspect-container-image) | Probes container images for default user, exposed ports, tooling, and Dockerfile `HEALTHCHECK`. |
+| [`llama-ctx-bench`](scripts/llama-ctx-bench) | Sweeps `llama.cpp` context limits, KV quant types, and `mmproj` modes on GPU to report VRAM, `--fit` pass/fail, and throughput. |
 | [`export-container-configs`](scripts/export-container-configs) | Exports `/nix/store` config paths mounted in running containers to a destination directory. |
 | [`pod-ps`](scripts/pod-ps) / [`pod-ips`](scripts/pod-ips) / [`pod-traefik`](scripts/pod-traefik) | Inspects running Podman containers, IPs, and Traefik labels on a remote host via SSH. |
 | [`pull-logs`](scripts/pull-logs) / [`parse-logs`](scripts/parse-logs) | Pulls remote host/container `journalctl` logs into `_logs/` and parses/deduplicates errors. |
