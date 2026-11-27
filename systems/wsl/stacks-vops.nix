@@ -23,7 +23,8 @@
         # LLAMA_ARG_CTX_SIZE overrides values in presets.ini
         # LLAMA_ARG_CTX_SIZE = "32768";
       };
-      hf_token = config.sops.secrets."llama-cpp/hf_token".path;
+      # apiKey = config.sops.secrets."llama-cpp/api_key".path;
+      hfToken = config.sops.secrets."llama-cpp/hf_token".path;
     };
   };
 }

@@ -60,6 +60,11 @@
   # Enable aarch64-linux emulation
   boot.binfmt.emulatedSystems = ["aarch64-linux"];
 
+  # CONFIG: Sops Secret Files
+  modules.sops.sopsFiles = [
+    "apps-vops/apps-apps.yaml"
+  ];
+
   # CONFIG: Enable NixOS System Modules
   nsModules = {
     nsPersistence = {
