@@ -1,18 +1,28 @@
-_: {
+{config, ...}: {
   # CONFIG: Home-Manager Quadlet-Nix Stacks Configuration
   hmStacks = {
     ollama = {
-      enable = true;
-      devices = [
-        "nvidia.com/gpu=all"
-      ];
+      enable = false;
+      devices = ["nvidia.com/gpu=all"];
       extraEnv = {
         # Defaults if request does not specify
         OLLAMA_FLASH_ATTENTION = "1";
-        # OLLAMA_KV_CACHE_TYPE = "q8_0";
         OLLAMA_CONTEXT_LENGTH = "32768";
         OLLAMA_KEEP_ALIVE = "10m";
       };
+    };
+
+    llama-cpp = {
+      enable = true;
+      backend = "cuda";
+      devices = ["nvidia.com/gpu=all"];
+      # Defaults if request does not specify
+      extraFlags = ["--sleep-idle-seconds" "600"];
+      extraEnv = {
+        LLAMA_ARG_FLASH_ATTN = "on";
+        LLAMA_ARG_CTX_SIZE = "32768";
+      };
+      hf_token = config.sops.secrets."llama-cpp/hf_token".path;
     };
   };
 }
