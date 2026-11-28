@@ -20,7 +20,6 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Optional
 
 DEFAULT_USER = "vops"
 DEFAULT_DATA_DIR = "/home/vops/stacks/data/llama-cpp"
@@ -32,7 +31,7 @@ DEFAULT_PORT = 18080
 class ModelCandidate:
     name: str
     gguf_path: str
-    mmproj_path: Optional[str]
+    mmproj_path: str | None
     mount_host_dir: str
     mount_container_dir: str
     size_bytes: int
@@ -43,7 +42,7 @@ class ModelCandidate:
         return f"{self.mount_container_dir}/{rel}"
 
     @property
-    def container_mmproj(self) -> Optional[str]:
+    def container_mmproj(self) -> str | None:
         if not self.mmproj_path:
             return None
         rel = os.path.relpath(self.mmproj_path, self.mount_host_dir)
@@ -53,22 +52,22 @@ class ModelCandidate:
 @dataclass
 class BenchResult:
     ctx_req: int
-    ctx_actual: Optional[int]
+    ctx_actual: int | None
     kv_type: str
     mmproj: bool
     status: str
     fit_status: str
-    vram_used_mib: Optional[int]
-    vram_free_mib: Optional[int]
-    vram_total_mib: Optional[int]
-    vram_after_mib: Optional[int]
+    vram_used_mib: int | None
+    vram_free_mib: int | None
+    vram_total_mib: int | None
+    vram_after_mib: int | None
     offloaded: str
-    kv_mib: Optional[float]
-    compute_mib: Optional[float]
-    n_ctx_train: Optional[int]
-    decode_tps: Optional[float]
-    prefill_tps: Optional[float]
-    stress_prompt_n: Optional[int]
+    kv_mib: float | None
+    compute_mib: float | None
+    n_ctx_train: int | None
+    decode_tps: float | None
+    prefill_tps: float | None
+    stress_prompt_n: int | None
     note: str = ""
 
 
@@ -77,7 +76,7 @@ class ActiveContainer:
 
     def __init__(self, target_user: str) -> None:
         self.target_user = target_user
-        self.name: Optional[str] = None
+        self.name: str | None = None
 
     def cleanup(self) -> None:
         if not self.name:
@@ -97,13 +96,13 @@ def run_cmd(
     cmd: list[str],
     target_user: str = "",
     check: bool = False,
-    env: Optional[dict[str, str]] = None,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     full = wrap_user(cmd, target_user)
     return subprocess.run(full, text=True, capture_output=True, check=check, env=env)
 
 
-def query_gpu() -> tuple[str, Optional[int], Optional[int], Optional[int]]:
+def query_gpu() -> tuple[str, int | None, int | None, int | None]:
     """Return (gpu_name, used_mib, free_mib, total_mib) handling WSL2 and native Linux."""
     env = os.environ.copy()
     if os.path.exists("/usr/lib/wsl/lib/nvidia-smi"):
@@ -143,7 +142,7 @@ def parse_ctx_token(tok: str) -> int:
     return int(s)
 
 
-def detect_image(target_user: str) -> Optional[str]:
+def detect_image(target_user: str) -> str | None:
     res = run_cmd(
         ["podman", "images", "--format", "{{.Repository}}:{{.Tag}}"],
         target_user=target_user,
@@ -203,7 +202,7 @@ print(json.dumps(results))
 
 
 def resolve_model(
-    model_arg: Optional[str],
+    model_arg: str | None,
     data_dir: str,
     target_user: str,
 ) -> ModelCandidate:
@@ -223,10 +222,12 @@ def resolve_model(
             [
                 "python3",
                 "-c",
-                "import os, sys, json; d=sys.argv[1]; "
-                "mm=[f for f in sorted(os.listdir(d)) if f.endswith('.gguf') and 'mmproj' in f.lower()]; "
-                "sz=os.path.getsize(os.path.realpath(sys.argv[2])); "
-                "print(json.dumps({'mm': os.path.join(d, mm[0]) if mm else None, 'sz': sz}))",
+                (
+                    "import os, sys, json; d=sys.argv[1]; "
+                    "mm=[f for f in sorted(os.listdir(d)) if f.endswith('.gguf') and 'mmproj' in f.lower()]; "
+                    "sz=os.path.getsize(os.path.realpath(sys.argv[2])); "
+                    "print(json.dumps({'mm': os.path.join(d, mm[0]) if mm else None, 'sz': sz}))"
+                ),
                 parent,
                 model_arg,
             ],
@@ -264,7 +265,7 @@ def resolve_model(
     return matches[0]
 
 
-def http_json(url: str, payload: Optional[dict] = None, timeout: int = 30) -> dict:
+def http_json(url: str, payload: dict | None = None, timeout: int = 30) -> dict:
     data = json.dumps(payload).encode() if payload is not None else None
     headers = {"Content-Type": "application/json"} if data is not None else {}
     req = urllib.request.Request(url, data=data, headers=headers)
@@ -292,7 +293,7 @@ def wait_ready(port: int, container_name: str, target_user: str, timeout_s: int 
     return False
 
 
-def parse_logs(logs: str) -> tuple[str, str, Optional[float], Optional[float], Optional[int], str]:
+def parse_logs(logs: str) -> tuple[str, str, float | None, float | None, int | None, str]:
     """Extract (fit_status, offloaded, kv_mib, compute_mib, n_ctx_train, error_note)."""
     fit_status = "OFF"
     if "common_fit_params: successfully fit" in logs:
@@ -309,8 +310,8 @@ def parse_logs(logs: str) -> tuple[str, str, Optional[float], Optional[float], O
 
     # Prefer llama-server's structured status_change JSON memory report (accurate for dense,
     # SWA, and hybrid/recurrent architectures like Gemma 4, Qwen 3.5, MiMo-V2.6, and Phi-4).
-    kv_mib: Optional[float] = None
-    compute_mib: Optional[float] = None
+    kv_mib: float | None = None
+    compute_mib: float | None = None
     m_mem = re.findall(r'"memory"\s*:\s*(\{.*?"devices"\s*:\s*\[.*?\]\})', logs)
     if m_mem:
         try:
@@ -474,9 +475,9 @@ def run_benchmark_case(
     ctx_actual = props.get("default_generation_settings", {}).get("n_ctx")
     _, vram_used, vram_free, vram_total = query_gpu()
 
-    decode_tps: Optional[float] = None
-    prefill_tps: Optional[float] = None
-    stress_prompt_n: Optional[int] = None
+    decode_tps: float | None = None
+    prefill_tps: float | None = None
+    stress_prompt_n: int | None = None
     vram_after = vram_used
 
     if not args.no_decode:
@@ -567,7 +568,7 @@ def run_benchmark_case(
 
 def format_report(
     gpu_name: str,
-    gpu_idle: tuple[Optional[int], Optional[int], Optional[int]],
+    gpu_idle: tuple[int | None, int | None, int | None],
     model: ModelCandidate,
     image: str,
     args: argparse.Namespace,
@@ -662,14 +663,16 @@ def format_report(
 
         if comfortable:
             best = max(comfortable, key=lambda r: r.ctx_actual or 0)
+            best_ctx = best.ctx_actual or 0
             lines.append(
-                f"- **{label}:** Recommended **`ctx-size = {best.ctx_actual}`** ({best.ctx_actual // 1024}K) "
+                f"- **{label}:** Recommended **`ctx-size = {best_ctx}`** ({best_ctx // 1024}K) "
                 f"— `{best.vram_used_mib} MiB` used, `{best.vram_free_mib} MiB` free{slope_str}."
             )
         elif passing:
             best = max(passing, key=lambda r: r.ctx_actual or 0)
+            best_ctx = best.ctx_actual or 0
             lines.append(
-                f"- **{label}:** Max passing **`ctx-size = {best.ctx_actual}`** ({best.ctx_actual // 1024}K) "
+                f"- **{label}:** Max passing **`ctx-size = {best_ctx}`** ({best_ctx // 1024}K) "
                 f"— `{best.vram_used_mib} MiB` used, `{best.vram_free_mib} MiB` free (tight headroom){slope_str}."
             )
         else:
@@ -783,7 +786,7 @@ def main() -> int:
     results: list[BenchResult] = []
     total_cases = len(kv_values) * len(mmproj_modes) * len(ctx_values)
     idx = 0
-    known_ctx_train: Optional[int] = None
+    known_ctx_train: int | None = None
 
     try:
         for kv_type in kv_values:

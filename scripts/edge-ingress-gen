@@ -197,12 +197,13 @@ format_service() {
     pfx_inner="      #   "
   fi
 
-  local SVC_NODE=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].node')
-  local SVC_MODE=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].mode')
-  local SVC_SUB=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].subdomain')
-  local SVC_PORT=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].port')
-  local SVC_SCHEME=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].scheme')
-  local SVC_EXTRARULE=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].extraRule')
+  local SVC_NODE SVC_MODE SVC_SUB SVC_PORT SVC_SCHEME SVC_EXTRARULE
+  SVC_NODE=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].node')
+  SVC_MODE=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].mode')
+  SVC_SUB=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].subdomain')
+  SVC_PORT=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].port')
+  SVC_SCHEME=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].scheme')
+  SVC_EXTRARULE=$(echo "$MERGED_SERVICES" | jq -r --arg s "$svc" '.[$s].extraRule')
 
   local buf=""
   buf+="${pfx_outer}${svc} = {"$'\n'

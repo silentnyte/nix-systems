@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared host address resolution helpers for nix-system-config scripts.
 # Source from sibling scripts:
 #   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
