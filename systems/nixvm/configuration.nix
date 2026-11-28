@@ -66,6 +66,8 @@
         }
       ];
     };
+    # Required for Antigravity AI / VS Code server (enables nix-ld and auto-fix patching for .antigravity-ide-server)
+    nsVscodeServer.enable = true;
   };
 
   # Scope SSH and Avahi strictly per-interface so global rules do not bleed onto tailscale0

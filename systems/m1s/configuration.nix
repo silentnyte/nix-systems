@@ -108,6 +108,8 @@
         }
       ];
     };
+    # Required for Antigravity AI / VS Code server (enables nix-ld and auto-fix patching for .antigravity-ide-server)
+    nsVscodeServer.enable = true;
   };
 
   # Permissions Fix for Podman on Btrfs
