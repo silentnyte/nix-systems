@@ -94,6 +94,8 @@
 
     nsTailscale = {
       enable = true;
+      # Keep LAN Blocky authoritative on m1s so Headscale Split DNS never routes cross-host server traffic onto tailscale0
+      acceptDns = false;
       # Tag (tag:server) is enforced server-side in Headscale; source-IP rules provide the hard host-level boundary
       peerRules = [
         {
