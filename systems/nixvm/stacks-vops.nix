@@ -209,6 +209,8 @@ in {
     traefik = {
       enable = true;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
+      # Mirror nsTailscale.peerRules: pin only the admin workstation Tailscale /32 (never 100.64.0.0/10 or vps.tsIP)
+      internalAllowedRanges = ["${systemsConfig.wsl.tsIP}/32"];
       # extraDynamicConfig = outputs.nixosConfigurations.vps.config."home-manager".users.vops.hmStacks.traefik.dynamicConfigExport;
       proxyValidation = {
         enable = true;
