@@ -106,6 +106,56 @@ lib: pkgs: {
       ];
     };
 
+    # Generate Headscale split-horizon MagicDNS records (`extraRecords` + `splitNameservers`)
+    # for internal-only Traefik services across source hosts, returning each host's Tailscale IP.
+    # Excludes public edge-ingress FQDNs and any FQDNs already published by edge-headscale.nix.
+    getTailscaleSplitDNS = {
+      systemsConfig,
+      outputs,
+      systemInfo,
+      sourceHosts,
+      edgeIngressServices ? {},
+      excludeHosts ? [],
+    }: let
+      publicEdgeHosts =
+        edgeIngressServices
+        |> filterAttrs (_: s: (s.mode or "") == "public")
+        |> mapAttrsToList (name: s: "${s.subdomain or name}.${systemInfo.domain}");
+
+      excluded = unique (publicEdgeHosts ++ excludeHosts);
+
+      # Extract all Host(`...`) FQDNs from a Traefik router rule (handles single or multi-Host rules)
+      extractRuleHosts = rule:
+        builtins.split "Host\\(`([^`]+)`\\)" rule
+        |> filter builtins.isList
+        |> map head;
+
+      extractExtraRouterHosts = hostName: let
+        hmConfig = outputs.nixosConfigurations.${hostName}.config.home-manager.users.vops;
+        routers = hmConfig.hmStacks.traefik.extraDynamicConfig.http.routers or {};
+      in
+        concatLists (mapAttrsToList (_: r: extractRuleHosts (r.rule or "")) routers);
+
+      mkHostRecords = hostName: let
+        tsIP = systemsConfig.${hostName}.tsIP;
+        traefikHosts = filter (h: !hasPrefix "*" h) (attrNames (getTraefikHosts systemsConfig outputs hostName));
+        extraHosts = extractExtraRouterHosts hostName;
+        internalHosts = filter (h: !(elem h excluded)) (unique (traefikHosts ++ extraHosts));
+      in
+        map (fqdn: {
+          name = fqdn;
+          type = "A";
+          value = tsIP;
+        })
+        internalHosts;
+
+      extraRecords = concatMap mkHostRecords sourceHosts;
+      # Fallback resolver satisfies Headscale's non-empty split list; Tailscale answers from extraRecords first
+      splitNameservers = listToAttrs (map (r: nameValuePair r.name ["9.9.9.9"]) extraRecords);
+    in {
+      inherit extraRecords splitNameservers;
+    };
+
     # Retrieve all Authelia OIDC client configurations and custom settings from source hosts
     getRemoteAutheliaConfig = {
       outputs,
