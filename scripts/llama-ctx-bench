@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Benchmark llama.cpp context limits, VRAM footprint, --fit behavior, and throughput.
+"""Benchmark llama.cpp context limits, VRAM/RAM footprint, offload/MoE/MTP tuning, and throughput.
 
 Runs disposable rootless Podman containers against locally cached GGUF models
 (under /home/vops/stacks/data/llama-cpp/{cache,models} by default) and prints a
-table + recommendation report to help tune `ctx-size` and KV cache settings.
+table + recommendation report to help tune `ctx-size`, KV cache, layer/MoE
+offloading, and MTP speculative decoding.
 """
 
 from __future__ import annotations
@@ -23,8 +24,13 @@ from dataclasses import dataclass
 
 DEFAULT_USER = "vops"
 DEFAULT_DATA_DIR = "/home/vops/stacks/data/llama-cpp"
+DEFAULT_CPU_DATA_DIR = "/home/vops/stacks/data/llama-cpp-cpu"
 DEFAULT_CTX_LIST = "16k,32k,64k,96k,128k,160k,192k,224k,256k"
+DEFAULT_PROBE_CTX = "16k,48k"
+DEFAULT_CTX_STEP = "16k"
 DEFAULT_PORT = 18080
+
+SIDECAR_PREFIXES = ("mtp-", "dflash-", "eagle3-", "dspark-")
 
 
 @dataclass
@@ -32,6 +38,7 @@ class ModelCandidate:
     name: str
     gguf_path: str
     mmproj_path: str | None
+    mtp_path: str | None
     mount_host_dir: str
     mount_container_dir: str
     size_bytes: int
@@ -48,6 +55,24 @@ class ModelCandidate:
         rel = os.path.relpath(self.mmproj_path, self.mount_host_dir)
         return f"{self.mount_container_dir}/{rel}"
 
+    @property
+    def container_mtp(self) -> str | None:
+        if not self.mtp_path:
+            return None
+        rel = os.path.relpath(self.mtp_path, self.mount_host_dir)
+        return f"{self.mount_container_dir}/{rel}"
+
+
+@dataclass
+class CaseConfig:
+    ctx: int
+    kv_type: str
+    use_mmproj: bool
+    ngl: str
+    cpu_moe_mode: str  # "", "all", or "<N>" for --n-cpu-moe
+    moe_cache_mib: int | None
+    mtp_n_max: int | None
+
 
 @dataclass
 class BenchResult:
@@ -55,12 +80,19 @@ class BenchResult:
     ctx_actual: int | None
     kv_type: str
     mmproj: bool
+    ngl: str
+    cpu_moe_mode: str
+    moe_cache_mib: int | None
+    mtp_n_max: int | None
     status: str
     fit_status: str
     vram_used_mib: int | None
     vram_free_mib: int | None
     vram_total_mib: int | None
     vram_after_mib: int | None
+    ram_used_mib: int | None
+    ram_avail_mib: int | None
+    ram_total_mib: int | None
     offloaded: str
     kv_mib: float | None
     compute_mib: float | None
@@ -69,6 +101,8 @@ class BenchResult:
     prefill_tps: float | None
     stress_prompt_n: int | None
     note: str = ""
+    probe_mib_per_32k: float | None = None
+    metric_label: str | None = None
 
 
 class ActiveContainer:
@@ -99,7 +133,15 @@ def run_cmd(
     env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     full = wrap_user(cmd, target_user)
-    return subprocess.run(full, text=True, capture_output=True, check=check, env=env)
+    return subprocess.run(
+        full,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        capture_output=True,
+        check=check,
+        env=env,
+    )
 
 
 def query_gpu() -> tuple[str, int | None, int | None, int | None]:
@@ -135,6 +177,29 @@ def query_gpu() -> tuple[str, int | None, int | None, int | None]:
         return (parts[0], None, None, None)
 
 
+def query_ram() -> tuple[int | None, int | None, int | None]:
+    """Return host (used_mib, avail_mib, total_mib) from /proc/meminfo."""
+    vals: dict[str, int] = {}
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            for line in f:
+                if ":" not in line:
+                    continue
+                key, rest = line.split(":", 1)
+                if key in ("MemTotal", "MemAvailable"):
+                    parts = rest.strip().split()
+                    if parts:
+                        vals[key] = int(parts[0]) // 1024
+    except OSError:
+        return (None, None, None)
+
+    total = vals.get("MemTotal")
+    avail = vals.get("MemAvailable")
+    if total is None or avail is None:
+        return (None, avail, total)
+    return (max(0, total - avail), avail, total)
+
+
 def parse_ctx_token(tok: str) -> int:
     s = tok.strip().lower()
     if s.endswith("k"):
@@ -142,7 +207,7 @@ def parse_ctx_token(tok: str) -> int:
     return int(s)
 
 
-def detect_image(target_user: str) -> str | None:
+def detect_image(target_user: str, *, cpu_only: bool = False) -> str | None:
     res = run_cmd(
         ["podman", "images", "--format", "{{.Repository}}:{{.Tag}}"],
         target_user=target_user,
@@ -154,16 +219,52 @@ def detect_image(target_user: str) -> str | None:
         for line in res.stdout.splitlines()
         if "llama.cpp:server" in line and "<none>" not in line
     ]
-    return candidates[0] if candidates else None
+    if not candidates:
+        return None
+    accel_markers = ("-cuda", "-rocm", "-vulkan", "-intel")
+    if cpu_only:
+        cpu_imgs = [c for c in candidates if not any(m in c for m in accel_markers)]
+        return cpu_imgs[0] if cpu_imgs else candidates[0]
+    # Never silently fall back to a CPU-only image during GPU benchmarks
+    gpu_imgs = [c for c in candidates if any(m in c for m in accel_markers)]
+    return gpu_imgs[0] if gpu_imgs else None
 
 
 def discover_models(data_dir: str, target_user: str) -> list[ModelCandidate]:
-    """Discover downloaded GGUF models under <data_dir>/cache and <data_dir>/models."""
+    """Discover downloaded GGUF models under <data_dir>/cache and <data_dir>/models.
+
+    Handles multi-shard GGUFs (only registers shard 00001 and sums shard sizes),
+    skips sidecars (mmproj, mtp-*, dflash-*, eagle3-*, dspark-*), and checks both
+    the model directory and its parent directory (e.g. snapshots/<hash>/) for
+    companion mmproj and mtp sidecars.
+    """
     py_probe = r"""
-import json, os, sys
+import json, os, re, sys
 
 data_dir = sys.argv[1]
+sidecar_prefixes = ("mtp-", "dflash-", "eagle3-", "dspark-")
+split_re = re.compile(r"^(.*)-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
 results = []
+
+def find_sidecar(dirpath, root, matcher):
+    search_dirs = [dirpath]
+    parent = os.path.dirname(dirpath)
+    if parent and os.path.abspath(parent) != os.path.abspath(dirpath) and os.path.abspath(dirpath) != os.path.abspath(root):
+        search_dirs.append(parent)
+    for d in search_dirs:
+        try:
+            entries = sorted(f for f in os.listdir(d) if f.endswith(".gguf") and matcher(f))
+        except OSError:
+            continue
+        if entries:
+            return os.path.join(d, entries[0])
+    return None
+
+def safe_size(path):
+    try:
+        return os.path.getsize(os.path.realpath(path))
+    except OSError:
+        return 0
 
 def scan_root(root, container_mount):
     if not os.path.isdir(root):
@@ -172,19 +273,34 @@ def scan_root(root, container_mount):
         ggufs = sorted(f for f in filenames if f.endswith(".gguf"))
         if not ggufs:
             continue
-        mmprojs = [f for f in ggufs if "mmproj" in f.lower()]
-        models = [f for f in ggufs if "mmproj" not in f.lower()]
-        mmproj_path = os.path.join(dirpath, mmprojs[0]) if mmprojs else None
+        models = [
+            f for f in ggufs
+            if "mmproj" not in f.lower() and not f.lower().startswith(sidecar_prefixes)
+        ]
+        if not models:
+            continue
+        mmproj_path = find_sidecar(dirpath, root, lambda f: "mmproj" in f.lower())
+        mtp_path = find_sidecar(dirpath, root, lambda f: f.lower().startswith("mtp-"))
         for m in models:
-            full = os.path.join(dirpath, m)
-            try:
-                size = os.path.getsize(os.path.realpath(full))
-            except OSError:
-                size = 0
+            split_m = split_re.match(m)
+            if split_m:
+                shard_idx = int(split_m.group(2))
+                if shard_idx > 1:
+                    continue
+                prefix = split_m.group(1)
+                total_shards = split_m.group(3)
+                size = sum(
+                    safe_size(os.path.join(dirpath, f))
+                    for f in models
+                    if f.startswith(prefix + "-") and f.endswith(f"-of-{total_shards}.gguf")
+                )
+            else:
+                size = safe_size(os.path.join(dirpath, m))
             results.append({
                 "name": m,
-                "gguf_path": full,
+                "gguf_path": os.path.join(dirpath, m),
                 "mmproj_path": mmproj_path,
+                "mtp_path": mtp_path,
                 "mount_host_dir": root,
                 "mount_container_dir": container_mount,
                 "size_bytes": size,
@@ -211,26 +327,27 @@ def resolve_model(
     if model_arg and os.path.isabs(model_arg):
         # Support passing an explicit GGUF path directly.
         parent = os.path.dirname(model_arg)
-        # If inside HF cache snapshots/<hash>/file.gguf, mount the cache root so relative blob symlinks resolve.
         cache_dir = os.path.join(data_dir, "cache")
         if model_arg.startswith(cache_dir + os.sep):
             mount_host, mount_ct = cache_dir, "/cache"
         else:
             mount_host, mount_ct = parent, "/models"
-        # Look for sibling mmproj in the same directory.
+        probe_code = (
+            "import os, re, sys, json; "
+            "d, fp, root = sys.argv[1], sys.argv[2], sys.argv[3]; "
+            "dirs = [d] + ([os.path.dirname(d)] if os.path.abspath(d) != os.path.abspath(root) else []); "
+            "pick = lambda fn: next((os.path.join(x, f) for x in dirs if os.path.isdir(x) "
+            "for f in sorted(os.listdir(x)) if f.endswith('.gguf') and fn(f)), None); "
+            "base = os.path.basename(fp); "
+            "sm = re.match(r'^(.*)-(\\d{5})-of-(\\d{5})\\.gguf$', base, re.I); "
+            "sz = sum(os.path.getsize(os.path.realpath(os.path.join(d, f))) for f in os.listdir(d) "
+            "if f.startswith(sm.group(1)+'-') and f.endswith(f'-of-{sm.group(3)}.gguf')) if sm "
+            "else os.path.getsize(os.path.realpath(fp)); "
+            "print(json.dumps({'mm': pick(lambda f: 'mmproj' in f.lower()), "
+            "'mtp': pick(lambda f: f.lower().startswith('mtp-')), 'sz': sz}))"
+        )
         probe = run_cmd(
-            [
-                "python3",
-                "-c",
-                (
-                    "import os, sys, json; d=sys.argv[1]; "
-                    "mm=[f for f in sorted(os.listdir(d)) if f.endswith('.gguf') and 'mmproj' in f.lower()]; "
-                    "sz=os.path.getsize(os.path.realpath(sys.argv[2])); "
-                    "print(json.dumps({'mm': os.path.join(d, mm[0]) if mm else None, 'sz': sz}))"
-                ),
-                parent,
-                model_arg,
-            ],
+            ["python3", "-c", probe_code, parent, model_arg, mount_host],
             target_user=target_user,
         )
         if probe.returncode != 0:
@@ -240,6 +357,7 @@ def resolve_model(
             name=os.path.basename(model_arg),
             gguf_path=model_arg,
             mmproj_path=info["mm"],
+            mtp_path=info["mtp"],
             mount_host_dir=mount_host,
             mount_container_dir=mount_ct,
             size_bytes=info["sz"],
@@ -265,7 +383,7 @@ def resolve_model(
     return matches[0]
 
 
-def http_json(url: str, payload: dict | None = None, timeout: int = 30) -> dict:
+def http_json(url: str, payload: dict[str, object] | None = None, timeout: int = 30) -> dict[str, object]:
     data = json.dumps(payload).encode() if payload is not None else None
     headers = {"Content-Type": "application/json"} if data is not None else {}
     req = urllib.request.Request(url, data=data, headers=headers)
@@ -273,7 +391,7 @@ def http_json(url: str, payload: dict | None = None, timeout: int = 30) -> dict:
         return json.loads(resp.read().decode())
 
 
-def wait_ready(port: int, container_name: str, target_user: str, timeout_s: int = 90) -> bool:
+def wait_ready(port: int, container_name: str, target_user: str, timeout_s: int = 120) -> bool:
     deadline = time.time() + timeout_s
     health_url = f"http://127.0.0.1:{port}/health"
     while time.time() < deadline:
@@ -309,7 +427,7 @@ def parse_logs(logs: str) -> tuple[str, str, float | None, float | None, int | N
         offloaded = m_off[-1]
 
     # Prefer llama-server's structured status_change JSON memory report (accurate for dense,
-    # SWA, and hybrid/recurrent architectures like Gemma 4, Qwen 3.5, MiMo-V2.6, and Phi-4).
+    # SWA, and hybrid/recurrent architectures like Gemma 4, Qwen 3.5/4, MiMo-V2.6, and Phi-4).
     kv_mib: float | None = None
     compute_mib: float | None = None
     m_mem = re.findall(r'"memory"\s*:\s*(\{.*?"devices"\s*:\s*\[.*?\]\})', logs)
@@ -360,30 +478,53 @@ def parse_logs(logs: str) -> tuple[str, str, float | None, float | None, int | N
     return fit_status, offloaded, kv_mib, compute_mib, n_ctx_train, note
 
 
+def format_moe_label(cpu_moe_mode: str, moe_cache_mib: int | None) -> str:
+    parts: list[str] = []
+    if cpu_moe_mode == "all":
+        parts.append("cmoe")
+    elif cpu_moe_mode:
+        parts.append(f"ncmoe={cpu_moe_mode}")
+    if moe_cache_mib is not None:
+        parts.append(f"cache={moe_cache_mib}M")
+    return " + ".join(parts) if parts else "-"
+
+
+def is_over_budget(fit_status: str, vram_free_mib: int | None, min_free_mib: int) -> bool:
+    """Return True if a case exceeded --fit or dropped below the minimum free VRAM guard."""
+    if fit_status == "WARN":
+        return True
+    return vram_free_mib is not None and vram_free_mib < min_free_mib
+
+
 def run_benchmark_case(
     args: argparse.Namespace,
     model: ModelCandidate,
     image: str,
-    ctx: int,
-    kv_type: str,
-    use_mmproj: bool,
+    case: CaseConfig,
     tracker: ActiveContainer,
+    *,
+    skip_decode: bool = False,
 ) -> BenchResult:
     cname = f"llama-ctx-bench-{os.getpid()}"
     tracker.cleanup()
     tracker.name = cname
 
-    kv_k, kv_v = kv_type.split(":", 1) if ":" in kv_type else (kv_type, kv_type)
+    kv_k, kv_v = case.kv_type.split(":", 1) if ":" in case.kv_type else (case.kv_type, case.kv_type)
     cmd = [
         "podman",
         "run",
         "-d",
         "--name",
         cname,
-        "--device",
-        args.device,
-        "--group-add",
-        "keep-groups",
+    ]
+    if not args.cpu:
+        cmd += [
+            "--device",
+            args.device,
+            "--group-add",
+            "keep-groups",
+        ]
+    cmd += [
         "-p",
         f"127.0.0.1:{args.port}:8080",
         "-v",
@@ -396,11 +537,11 @@ def run_benchmark_case(
         "--port",
         "8080",
         "-c",
-        str(ctx),
+        str(case.ctx),
         "-np",
         str(args.parallel),
         "-ngl",
-        args.ngl,
+        case.ngl,
         "--flash-attn",
         args.flash_attn,
         "--cache-type-k",
@@ -409,28 +550,76 @@ def run_benchmark_case(
         kv_v,
         "--verbose",
     ]
+    if args.threads is not None:
+        cmd += ["--threads", str(args.threads)]
+
+    if args.mode == "embedding":
+        ub = args.ubatch_size if args.ubatch_size is not None else min(case.ctx, 8192)
+        pooling = args.pooling or "last"
+        cmd += ["--embedding", "--pooling", pooling, "--ubatch-size", str(ub)]
+    elif args.mode == "rerank":
+        ub = args.ubatch_size if args.ubatch_size is not None else min(case.ctx, 8192)
+        pooling = args.pooling or "rank"
+        cmd += ["--reranking", "--pooling", pooling, "--ubatch-size", str(ub)]
+    elif args.ubatch_size is not None:
+        cmd += ["--ubatch-size", str(args.ubatch_size)]
+
     if args.fit == "on":
         cmd += ["--fit", "on", "--fit-target", str(args.fit_target)]
     else:
         cmd += ["--fit", "off"]
 
-    if use_mmproj and model.container_mmproj:
+    if case.use_mmproj and model.container_mmproj:
         cmd += ["--mmproj", model.container_mmproj]
+
+    if args.load_mode:
+        cmd += ["--load-mode", args.load_mode]
+    if args.lazy_mode:
+        cmd += ["--lazy-mode", args.lazy_mode]
+    for ot in args.override_tensor or []:
+        cmd += ["--override-tensor", ot]
+
+    if case.cpu_moe_mode == "all":
+        cmd += ["--cpu-moe"]
+    elif case.cpu_moe_mode and case.cpu_moe_mode != "0":
+        cmd += ["--n-cpu-moe", case.cpu_moe_mode]
+
+    if case.moe_cache_mib is not None and case.moe_cache_mib > 0:
+        cmd += ["--moe-cache-mib", str(case.moe_cache_mib)]
+    if args.moe_cache_cpu_share is not None:
+        cmd += ["--moe-cache-cpu-share", str(args.moe_cache_cpu_share)]
+
+    if case.mtp_n_max is not None:
+        cmd += ["--spec-type", "draft-mtp", "--spec-draft-n-max", str(case.mtp_n_max)]
+        if args.spec_draft_p_min is not None:
+            cmd += ["--spec-draft-p-min", str(args.spec_draft_p_min)]
+        if model.container_mtp:
+            cmd += ["--model-draft", model.container_mtp]
+
+    if args.extra_arg:
+        cmd += args.extra_arg
 
     start_res = run_cmd(cmd, target_user=args.user)
     if start_res.returncode != 0:
         tracker.cleanup()
         return BenchResult(
-            ctx_req=ctx,
+            ctx_req=case.ctx,
             ctx_actual=None,
-            kv_type=kv_type,
-            mmproj=use_mmproj,
+            kv_type=case.kv_type,
+            mmproj=case.use_mmproj,
+            ngl=case.ngl,
+            cpu_moe_mode=case.cpu_moe_mode,
+            moe_cache_mib=case.moe_cache_mib,
+            mtp_n_max=case.mtp_n_max,
             status="START_ERR",
             fit_status="ERR",
             vram_used_mib=None,
             vram_free_mib=None,
             vram_total_mib=None,
             vram_after_mib=None,
+            ram_used_mib=None,
+            ram_avail_mib=None,
+            ram_total_mib=None,
             offloaded="?",
             kv_mib=None,
             compute_mib=None,
@@ -451,16 +640,23 @@ def run_benchmark_case(
     if not ready:
         tracker.cleanup()
         return BenchResult(
-            ctx_req=ctx,
+            ctx_req=case.ctx,
             ctx_actual=None,
-            kv_type=kv_type,
-            mmproj=use_mmproj,
+            kv_type=case.kv_type,
+            mmproj=case.use_mmproj,
+            ngl=case.ngl,
+            cpu_moe_mode=case.cpu_moe_mode,
+            moe_cache_mib=case.moe_cache_mib,
+            mtp_n_max=case.mtp_n_max,
             status="FAILED",
             fit_status=fit_status,
             vram_used_mib=None,
             vram_free_mib=None,
             vram_total_mib=None,
             vram_after_mib=None,
+            ram_used_mib=None,
+            ram_avail_mib=None,
+            ram_total_mib=None,
             offloaded=offloaded,
             kv_mib=kv_mib,
             compute_mib=compute_mib,
@@ -472,89 +668,181 @@ def run_benchmark_case(
         )
 
     props = http_json(f"http://127.0.0.1:{args.port}/props", timeout=10)
-    ctx_actual = props.get("default_generation_settings", {}).get("n_ctx")
-    _, vram_used, vram_free, vram_total = query_gpu()
+    default_gen = props.get("default_generation_settings")
+    ctx_actual_raw = default_gen.get("n_ctx") if isinstance(default_gen, dict) else None
+    ctx_actual = ctx_actual_raw if isinstance(ctx_actual_raw, int) else None
+    if args.cpu:
+        vram_used, vram_free, vram_total = None, None, None
+    else:
+        _, vram_used, vram_free, vram_total = query_gpu()
+    ram_used, ram_avail, ram_total = query_ram()
 
     decode_tps: float | None = None
     prefill_tps: float | None = None
     stress_prompt_n: int | None = None
+    metric_label: str | None = None
     vram_after = vram_used
 
-    if not args.no_decode:
-        chat_url = f"http://127.0.0.1:{args.port}/v1/chat/completions"
+    over_budget = False if args.cpu else is_over_budget(fit_status, vram_free, args.min_free_mib)
+    should_decode = not args.no_decode and not skip_decode and (args.decode_all or not over_budget)
+
+    if should_decode:
+        base_url = f"http://127.0.0.1:{args.port}"
         try:
-            # Warmup request
-            http_json(
-                chat_url,
-                {
-                    "model": "bench",
-                    "messages": [{"role": "user", "content": "Hi"}],
-                    "max_tokens": 8,
-                    "temperature": 0,
-                },
-                timeout=60,
-            )
-            if args.stress_tokens > 0:
-                target_toks = min(args.stress_tokens, max(1024, (ctx_actual or ctx) - 512))
-                chunk = (
-                    "The quick brown fox jumps over the lazy dog while analyzing "
-                    "NixOS module configurations and container memory budgets in detail. "
+            if args.mode == "embedding":
+                emb_url = f"{base_url}/v1/embeddings"
+                http_json(emb_url, {"model": "bench", "input": ["warmup chunk"]}, timeout=120)
+                chunks = [
+                    f"NixOS quadlet module {i}: configures rootless Podman systemd units, volume permissions, and SOPS secret bindings."
+                    for i in range(16)
+                ]
+                t0 = time.perf_counter()
+                resp = http_json(emb_url, {"model": "bench", "input": chunks}, timeout=120)
+                elapsed = max(1e-6, time.perf_counter() - t0)
+                data_items = resp.get("data")
+                dim = 0
+                if isinstance(data_items, list) and data_items:
+                    first = data_items[0]
+                    if isinstance(first, dict) and isinstance(first.get("embedding"), list):
+                        dim = len(first["embedding"])
+                chunks_per_s = len(chunks) / elapsed
+                metric_label = f"{chunks_per_s:.1f} chunks/s ({elapsed * 1000:.0f} ms, dim={dim})"
+            elif args.mode == "rerank":
+                rr_url = f"{base_url}/v1/rerank"
+                query = "How do I configure rootless Podman Quadlet GPU passthrough on NixOS WSL2?"
+                http_json(
+                    rr_url,
+                    {"model": "bench", "query": query, "documents": ["warmup relevant", "warmup unrelated"]},
+                    timeout=120,
                 )
-                # ~27 tokens per indexed chunk
-                reps = max(1, target_toks // 27)
-                prompt = "".join(f"[{i}] {chunk}" for i in range(reps)) + "\n\nReply with only DONE."
-                resp = http_json(
-                    chat_url,
-                    {
-                        "model": "bench",
-                        "messages": [{"role": "user", "content": prompt}],
-                        "max_tokens": 32,
-                        "temperature": 0,
-                    },
-                    timeout=args.stress_timeout,
-                )
-                timings = resp.get("timings", {})
-                stress_prompt_n = timings.get("prompt_n")
-                prefill_tps = timings.get("prompt_per_second")
-                decode_tps = timings.get("predicted_per_second")
+                docs = [
+                    "Enable hardware.nvidia-container-toolkit with discovery-mode = wsl and pass nvidia.com/gpu=all to Quadlet devices.",
+                    "Rootless Podman containers inherit render and video groups via addGroups = [\"keep-groups\"].",
+                    "Configure WSL2 memory=24GB in .wslconfig and restart with wsl --shutdown to apply limits.",
+                    "Use llama-server router mode with presets.ini and LLAMA_ARG_MODELS_MAX=1 on 12 GB GPUs.",
+                    *[
+                        f"Distractor article {i}: seasonal sourdough baking temperatures, hydration ratios, and crust caramelization."
+                        for i in range(12)
+                    ],
+                ]
+                t0 = time.perf_counter()
+                resp = http_json(rr_url, {"model": "bench", "query": query, "documents": docs}, timeout=120)
+                elapsed = max(1e-6, time.perf_counter() - t0)
+                res_items = resp.get("results")
+                scores: list[float] = []
+                if isinstance(res_items, list):
+                    for item in res_items:
+                        if isinstance(item, dict):
+                            sc = item.get("relevance_score")
+                            if isinstance(sc, (int, float)):
+                                scores.append(float(sc))
+                spread = (max(scores) - min(scores)) if len(scores) >= 2 else 0.0
+                docs_per_s = len(docs) / elapsed
+                metric_label = f"{docs_per_s:.1f} docs/s ({elapsed * 1000:.0f} ms, spread={spread:.2f})"
+                if spread < 1e-4:
+                    note = "degenerate rerank scores (check cls.output.weight / pooling=rank)"
             else:
-                resp = http_json(
+                chat_url = f"{base_url}/v1/chat/completions"
+                # Warmup request (populates MoE GPU cache and faults in hot mmap pages)
+                http_json(
                     chat_url,
                     {
                         "model": "bench",
-                        "messages": [
-                            {"role": "user", "content": "Count from 1 to 30 separated by spaces."}
-                        ],
-                        "max_tokens": 64,
+                        "messages": [{"role": "user", "content": "Hi"}],
+                        "max_tokens": 16,
                         "temperature": 0,
                     },
-                    timeout=90,
+                    timeout=120,
                 )
-                timings = resp.get("timings", {})
-                decode_tps = timings.get("predicted_per_second")
-            _, vram_after, _, _ = query_gpu()
+                if args.stress_tokens > 0:
+                    target_toks = min(args.stress_tokens, max(1024, (ctx_actual or case.ctx) - 512))
+                    chunk = (
+                        "The quick brown fox jumps over the lazy dog while analyzing "
+                        "NixOS module configurations and container memory budgets in detail. "
+                    )
+                    # ~27 tokens per indexed chunk
+                    reps = max(1, target_toks // 27)
+                    prompt = "".join(f"[{i}] {chunk}" for i in range(reps)) + "\n\nReply with only DONE."
+                    resp = http_json(
+                        chat_url,
+                        {
+                            "model": "bench",
+                            "messages": [{"role": "user", "content": prompt}],
+                            "max_tokens": 32,
+                            "temperature": 0,
+                        },
+                        timeout=args.stress_timeout,
+                    )
+                    timings = resp.get("timings")
+                    if isinstance(timings, dict):
+                        pn = timings.get("prompt_n")
+                        pps = timings.get("prompt_per_second")
+                        dps = timings.get("predicted_per_second")
+                        stress_prompt_n = pn if isinstance(pn, int) else None
+                        prefill_tps = float(pps) if isinstance(pps, (int, float)) else None
+                        decode_tps = float(dps) if isinstance(dps, (int, float)) else None
+                else:
+                    # Run multiple passes when configured (e.g. default 2 for lazy-mmap/MoE offload)
+                    # so cold NVMe page faults on pass 1 do not skew steady-state decode speed.
+                    prompts = [
+                        "Write a concise technical overview of Linux virtual memory, page tables, and swap.",
+                        "Explain how copy-on-write filesystems, snapshots, and block checksums work in practice.",
+                    ]
+                    for pass_idx in range(args.decode_runs):
+                        resp = http_json(
+                            chat_url,
+                            {
+                                "model": "bench",
+                                "messages": [
+                                    {
+                                        "role": "user",
+                                        "content": prompts[pass_idx % len(prompts)],
+                                    }
+                                ],
+                                "max_tokens": args.decode_tokens,
+                                "temperature": 0,
+                                "cache_prompt": False,
+                            },
+                            timeout=120,
+                        )
+                        timings = resp.get("timings")
+                        if isinstance(timings, dict):
+                            dps = timings.get("predicted_per_second")
+                            decode_tps = float(dps) if isinstance(dps, (int, float)) else None
+            if not args.cpu:
+                _, vram_after, _, _ = query_gpu()
+            ram_used, ram_avail, ram_total = query_ram()
         except Exception as exc:  # noqa: BLE001
             note = f"gen error: {exc}"
 
     notes: list[str] = [note] if note else []
     if n_ctx_train and ctx_actual and ctx_actual > n_ctx_train:
         notes.append(f"> n_ctx_train ({n_ctx_train // 1024}K)")
-    if vram_free is not None and vram_free < 128:
+    if not args.cpu and vram_free is not None and vram_free < 128:
         notes.append("near VRAM ceiling (WDDM spill risk)")
+    if not args.no_decode and not skip_decode and not should_decode:
+        notes.append("decode skipped (over VRAM budget)")
     note = "; ".join(notes)
 
     tracker.cleanup()
     return BenchResult(
-        ctx_req=ctx,
+        ctx_req=case.ctx,
         ctx_actual=ctx_actual,
-        kv_type=kv_type,
-        mmproj=use_mmproj,
+        kv_type=case.kv_type,
+        mmproj=case.use_mmproj,
+        ngl=case.ngl,
+        cpu_moe_mode=case.cpu_moe_mode,
+        moe_cache_mib=case.moe_cache_mib,
+        mtp_n_max=case.mtp_n_max,
         status="READY",
         fit_status=fit_status,
         vram_used_mib=vram_used,
         vram_free_mib=vram_free,
         vram_total_mib=vram_total,
         vram_after_mib=vram_after,
+        ram_used_mib=ram_used,
+        ram_avail_mib=ram_avail,
+        ram_total_mib=ram_total,
         offloaded=offloaded,
         kv_mib=kv_mib,
         compute_mib=compute_mib,
@@ -563,12 +851,14 @@ def run_benchmark_case(
         prefill_tps=prefill_tps,
         stress_prompt_n=stress_prompt_n,
         note=note,
+        metric_label=metric_label,
     )
 
 
 def format_report(
     gpu_name: str,
     gpu_idle: tuple[int | None, int | None, int | None],
+    ram_idle: tuple[int | None, int | None, int | None],
     model: ModelCandidate,
     image: str,
     args: argparse.Namespace,
@@ -576,30 +866,115 @@ def format_report(
 ) -> str:
     lines: list[str] = []
     idle_used, idle_free, idle_total = gpu_idle
+    ram_used_i, ram_avail_i, ram_total_i = ram_idle
     n_ctx_train = next((r.n_ctx_train for r in results if r.n_ctx_train), None)
+
+    def fmt_mib(v: int | None) -> str:
+        return str(v) if v is not None else "?"
+
+    def fmt_gib(v: int | None) -> str:
+        return f"{v / 1024:.1f} GiB" if v is not None else "?"
 
     lines.append("# llama.cpp Context Limit Benchmark Report")
     lines.append("")
-    fmt_mib = lambda v: str(v) if v is not None else "?"
+    if args.cpu:
+        lines.append(f"- **Mode:** CPU-only (`--mode {args.mode}`, `--threads {args.threads}`)")
+    else:
+        lines.append(
+            f"- **GPU:** {gpu_name} ({fmt_mib(idle_total)} MiB total, "
+            f"{fmt_mib(idle_free)} MiB free idle, {fmt_mib(idle_used)} MiB used idle)"
+        )
+    if ram_total_i is not None:
+        lines.append(
+            f"- **Host RAM:** {fmt_gib(ram_total_i)} total, "
+            f"{fmt_gib(ram_avail_i)} available idle, {fmt_gib(ram_used_i)} used idle"
+        )
     lines.append(
-        f"- **GPU:** {gpu_name} ({fmt_mib(idle_total)} MiB total, "
-        f"{fmt_mib(idle_free)} MiB free idle, {fmt_mib(idle_used)} MiB used idle)"
+        f"- **Model:** `{model.name}` ({model.size_bytes / (1024**3):.2f} GiB)"
+        + (f", `n_ctx_train = {n_ctx_train}`" if n_ctx_train else "")
     )
-    lines.append(f"- **Model:** `{model.name}` ({model.size_bytes / (1024**3):.2f} GiB)" + (f", `n_ctx_train = {n_ctx_train}`" if n_ctx_train else ""))
     if model.mmproj_path:
         lines.append(f"- **Multimodal projector:** `{os.path.basename(model.mmproj_path)}`")
+    if model.mtp_path:
+        lines.append(f"- **MTP sidecar:** `{os.path.basename(model.mtp_path)}`")
     lines.append(f"- **Image:** `{image}`")
-    lines.append(
-        f"- **Flags:** `-np {args.parallel} -ngl {args.ngl} --flash-attn {args.flash_attn} "
-        f"--fit {args.fit}" + (f" --fit-target {args.fit_target}" if args.fit == "on" else "") + "`"
-    )
+
+    flag_parts = [
+        f"-np {args.parallel}",
+        f"-ngl {args.ngl}",
+        f"--flash-attn {args.flash_attn}",
+        f"--fit {args.fit}",
+    ]
+    if args.cpu:
+        flag_parts.append("--cpu")
+    if args.threads is not None:
+        flag_parts.append(f"--threads {args.threads}")
+    if args.mode != "chat":
+        flag_parts.append(f"--mode {args.mode}")
+    if args.pooling:
+        flag_parts.append(f"--pooling {args.pooling}")
+    if args.ubatch_size is not None:
+        flag_parts.append(f"--ubatch-size {args.ubatch_size}")
+    if args.fit == "on":
+        flag_parts.append(f"--fit-target {args.fit_target}")
+    if args.load_mode:
+        flag_parts.append(f"--load-mode {args.load_mode}")
+    if args.lazy_mode:
+        flag_parts.append(f"--lazy-mode {args.lazy_mode}")
+    for ot in args.override_tensor or []:
+        flag_parts.append(f"-ot {ot}")
+    if args.cpu_moe:
+        flag_parts.append("--cpu-moe")
+    elif args.n_cpu_moe:
+        flag_parts.append(f"--n-cpu-moe {args.n_cpu_moe}")
+    if args.moe_cache_mib:
+        flag_parts.append(f"--moe-cache-mib {args.moe_cache_mib}")
+    if args.moe_cache_cpu_share is not None:
+        flag_parts.append(f"--moe-cache-cpu-share {args.moe_cache_cpu_share}")
+    if args.mtp != "off":
+        mtp_str = f"--mtp {args.mtp} (--spec-draft-n-max {args.spec_draft_n_max}"
+        if args.spec_draft_p_min is not None:
+            mtp_str += f" --spec-draft-p-min {args.spec_draft_p_min}"
+        mtp_str += ")"
+        flag_parts.append(mtp_str)
+    if args.auto_ctx:
+        flag_parts.append(
+            f"--auto-ctx (--probe-ctx {args.probe_ctx} --ctx-step {args.ctx_step} "
+            f"--target-free-mib {args.target_free_mib})"
+        )
+    if args.decode_runs > 1 and not args.no_decode and args.mode == "chat":
+        flag_parts.append(f"--decode-runs {args.decode_runs}")
+    if args.extra_arg:
+        flag_parts.extend(args.extra_arg)
+    lines.append(f"- **Flags:** `{' '.join(flag_parts)}`")
     lines.append("")
 
     has_stress = any(r.stress_prompt_n for r in results)
-    if has_stress:
-        headers = ["ctx (props)", "KV", "mmproj", "VRAM Used", "Free", "KV+Comp", "--fit", "Prefill", "Decode", "Notes"]
+    has_metric = any(r.metric_label for r in results)
+    show_layers = not args.cpu and (len({r.ngl for r in results}) > 1 or any(r.ngl != "all" for r in results))
+    show_moe = any(r.cpu_moe_mode or r.moe_cache_mib is not None for r in results)
+    show_mtp = any(r.mtp_n_max is not None for r in results)
+    show_ram = args.cpu or show_layers or show_moe
+
+    headers = ["ctx (props)", "KV"]
+    if not args.cpu:
+        headers.append("mmproj")
+    if show_layers:
+        headers.append("GPU Layers")
+    if show_moe:
+        headers.append("MoE Offload")
+    if show_mtp:
+        headers.append("MTP")
+    if args.cpu:
+        headers += ["RAM Used", "RAM Avail"]
     else:
-        headers = ["ctx (props)", "KV", "mmproj", "VRAM Used", "Free", "KV+Comp", "--fit", "Decode", "Notes"]
+        headers += ["VRAM Used", "Free"]
+        if show_ram:
+            headers.append("RAM Avail")
+        headers += ["KV+Comp", "--fit"]
+    if has_stress:
+        headers.append("Prefill")
+    headers += ["Throughput" if has_metric else "Decode", "Notes"]
 
     rows: list[list[str]] = []
     for r in results:
@@ -614,21 +989,44 @@ def format_report(
         if r.vram_after_mib is not None and r.vram_used_mib is not None and (r.vram_after_mib - r.vram_used_mib) >= 8:
             vram_col += f" (+{r.vram_after_mib - r.vram_used_mib})"
         free_col = f"{r.vram_free_mib} MiB" if r.vram_free_mib is not None else "-"
+        ram_used_col = f"{r.ram_used_mib / 1024:.1f} GiB" if r.ram_used_mib is not None else "-"
+        ram_col = f"{r.ram_avail_mib / 1024:.1f} GiB" if r.ram_avail_mib is not None else "-"
         if r.kv_mib is not None and r.compute_mib is not None:
             buf_col = f"{r.kv_mib + r.compute_mib:.0f} MiB"
         else:
             buf_col = "-"
-        dec_col = f"{r.decode_tps:.1f} t/s" if r.decode_tps is not None else "-"
+        if r.metric_label:
+            perf_col = r.metric_label
+        elif r.decode_tps is not None:
+            perf_col = f"{r.decode_tps:.1f} t/s"
+        else:
+            perf_col = "-"
 
+        row = [ctx_col, r.kv_type]
+        if not args.cpu:
+            row.append("yes" if r.mmproj else "no")
+        if show_layers:
+            row.append(f"{r.offloaded} (ngl={r.ngl})")
+        if show_moe:
+            row.append(format_moe_label(r.cpu_moe_mode, r.moe_cache_mib))
+        if show_mtp:
+            row.append(f"n={r.mtp_n_max}" if r.mtp_n_max is not None else "off")
+        if args.cpu:
+            row += [ram_used_col, ram_col]
+        else:
+            row += [vram_col, free_col]
+            if show_ram:
+                row.append(ram_col)
+            row += [buf_col, r.fit_status]
         if has_stress:
             pre_col = (
                 f"{r.prefill_tps:.0f} t/s ({r.stress_prompt_n // 1000}K)"
                 if r.prefill_tps is not None and r.stress_prompt_n
                 else "-"
             )
-            rows.append([ctx_col, r.kv_type, "yes" if r.mmproj else "no", vram_col, free_col, buf_col, r.fit_status, pre_col, dec_col, r.note])
-        else:
-            rows.append([ctx_col, r.kv_type, "yes" if r.mmproj else "no", vram_col, free_col, buf_col, r.fit_status, dec_col, r.note])
+            row.append(pre_col)
+        row += [perf_col, r.note]
+        rows.append(row)
 
     lines.append("| " + " | ".join(headers) + " |")
     lines.append("| " + " | ".join(["---"] * len(headers)) + " |")
@@ -637,43 +1035,82 @@ def format_report(
 
     lines.append("")
     lines.append("## Recommendations")
-    groups: dict[tuple[str, bool], list[BenchResult]] = {}
+    groups: dict[tuple[str, bool, str, str, int | None, int | None], list[BenchResult]] = {}
     for r in results:
-        groups.setdefault((r.kv_type, r.mmproj), []).append(r)
+        key = (r.kv_type, r.mmproj, r.ngl, r.cpu_moe_mode, r.moe_cache_mib, r.mtp_n_max)
+        groups.setdefault(key, []).append(r)
 
-    for (kv_type, mmproj), grp in groups.items():
+    for (kv_type, mmproj, ngl, cpu_moe_mode, moe_cache_mib, mtp_n_max), grp in groups.items():
         ready = [r for r in grp if r.status == "READY" and r.ctx_actual is not None]
-        label = f"`kv={kv_type}`, `mmproj={'on' if mmproj else 'off'}`"
+        label_parts = [f"`kv={kv_type}`"]
+        if not args.cpu:
+            label_parts.append(f"`mmproj={'on' if mmproj else 'off'}`")
+        if show_layers:
+            label_parts.append(f"`ngl={ngl}`")
+        if show_moe:
+            label_parts.append(f"`moe={format_moe_label(cpu_moe_mode, moe_cache_mib)}`")
+        if show_mtp:
+            label_parts.append(f"`mtp={'n=' + str(mtp_n_max) if mtp_n_max is not None else 'off'}`")
+        label = ", ".join(label_parts)
+
         if not ready:
             lines.append(f"- **{label}:** No context size started cleanly.")
+            continue
+
+        if args.cpu:
+            best = max(ready, key=lambda r: r.ctx_actual or 0)
+            best_ctx = best.ctx_actual or 0
+            perf = (
+                f", `{best.metric_label}`"
+                if best.metric_label
+                else (f", `{best.decode_tps:.1f} t/s`" if best.decode_tps is not None else "")
+            )
+            ram_delta = (
+                f", `+{max(0, best.ram_used_mib - ram_used_i)} MiB` RAM vs idle"
+                if best.ram_used_mib is not None and ram_used_i is not None
+                else ""
+            )
+            lines.append(
+                f"- **{label}:** Verified CPU **`ctx-size = {best_ctx}`** ({best_ctx // 1024}K)"
+                f"{perf}{ram_delta}."
+            )
             continue
 
         in_train = [r for r in ready if not (r.n_ctx_train and (r.ctx_actual or 0) > r.n_ctx_train)]
         passing = [r for r in in_train if r.fit_status in ("PASS", "OFF") and (r.vram_free_mib or 0) >= 512]
         comfortable = [r for r in passing if (r.vram_free_mib or 0) >= 1024]
 
-        # Estimate MiB per 32K from first two READY points with different ctx
+        # Estimate MiB per 32K from first two READY points with different ctx, or from auto-ctx probe
         slope_str = ""
-        by_ctx = sorted({r.ctx_actual: r for r in ready if r.vram_used_mib is not None}.values(), key=lambda x: x.ctx_actual or 0)
+        by_ctx = sorted(
+            {r.ctx_actual: r for r in ready if r.vram_used_mib is not None}.values(),
+            key=lambda x: x.ctx_actual or 0,
+        )
         if len(by_ctx) >= 2:
             a, b = by_ctx[0], by_ctx[1]
             if a.ctx_actual and b.ctx_actual and b.ctx_actual > a.ctx_actual and a.vram_used_mib and b.vram_used_mib:
                 per_32k = (b.vram_used_mib - a.vram_used_mib) / ((b.ctx_actual - a.ctx_actual) / 32768)
                 slope_str = f" (~`+{per_32k:.0f} MiB` per 32K ctx)"
+        else:
+            probed_slope = next((r.probe_mib_per_32k for r in ready if r.probe_mib_per_32k is not None), None)
+            if probed_slope is not None:
+                slope_str = f" (~`+{probed_slope:.0f} MiB` per 32K ctx)"
 
         if comfortable:
             best = max(comfortable, key=lambda r: r.ctx_actual or 0)
             best_ctx = best.ctx_actual or 0
+            spd = f", `{best.decode_tps:.1f} t/s`" if best.decode_tps is not None else ""
             lines.append(
                 f"- **{label}:** Recommended **`ctx-size = {best_ctx}`** ({best_ctx // 1024}K) "
-                f"— `{best.vram_used_mib} MiB` used, `{best.vram_free_mib} MiB` free{slope_str}."
+                f"— `{best.vram_used_mib} MiB` used, `{best.vram_free_mib} MiB` free{spd}{slope_str}."
             )
         elif passing:
             best = max(passing, key=lambda r: r.ctx_actual or 0)
             best_ctx = best.ctx_actual or 0
+            spd = f", `{best.decode_tps:.1f} t/s`" if best.decode_tps is not None else ""
             lines.append(
                 f"- **{label}:** Max passing **`ctx-size = {best_ctx}`** ({best_ctx // 1024}K) "
-                f"— `{best.vram_used_mib} MiB` used, `{best.vram_free_mib} MiB` free (tight headroom){slope_str}."
+                f"— `{best.vram_used_mib} MiB` used, `{best.vram_free_mib} MiB` free (tight headroom){spd}{slope_str}."
             )
         else:
             lines.append(f"- **{label}:** All tested contexts exceeded `--fit` / headroom threshold{slope_str}.")
@@ -681,9 +1118,230 @@ def format_report(
     return "\n".join(lines) + "\n"
 
 
+def format_case_summary(model_name: str, case: CaseConfig, ngl_count: int) -> str:
+    extra_desc: list[str] = []
+    if case.ngl != "all" or ngl_count > 1:
+        extra_desc.append(f"ngl={case.ngl}")
+    if case.cpu_moe_mode or case.moe_cache_mib is not None:
+        extra_desc.append(f"moe={format_moe_label(case.cpu_moe_mode, case.moe_cache_mib)}")
+    if case.mtp_n_max is not None:
+        extra_desc.append(f"mtp=n{case.mtp_n_max}")
+    extra_str = (" | " + " | ".join(extra_desc)) if extra_desc else ""
+    return (
+        f"{model_name} | ctx={case.ctx} ({case.ctx // 1024}K) | "
+        f"kv={case.kv_type} | mmproj={'on' if case.use_mmproj else 'off'}{extra_str}"
+    )
+
+
+def log_case_result(case: CaseConfig, res: BenchResult) -> None:
+    if res.vram_used_mib is None and res.ram_avail_mib is not None:
+        mem_str = f"RAM_avail={res.ram_avail_mib / 1024:.1f}GiB"
+    else:
+        ram_str = (
+            f" | RAM_avail={res.ram_avail_mib / 1024:.1f}GiB"
+            if (res.ram_avail_mib is not None and (case.cpu_moe_mode or case.ngl != "all"))
+            else ""
+        )
+        mem_str = f"VRAM={res.vram_used_mib} MiB ({res.vram_free_mib} free){ram_str} | fit={res.fit_status}"
+    perf_str = (
+        f" | {res.metric_label}"
+        if res.metric_label
+        else (f" | decode={res.decode_tps:.1f} t/s" if res.decode_tps else "")
+    )
+    print(
+        f"    -> {res.status} | props.n_ctx={res.ctx_actual} | {mem_str}{perf_str}"
+        + (f" | {res.note}" if res.note and (res.status != "READY" or "degenerate" in res.note) else ""),
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def make_case(base: CaseConfig, ctx: int) -> CaseConfig:
+    return CaseConfig(
+        ctx=ctx,
+        kv_type=base.kv_type,
+        use_mmproj=base.use_mmproj,
+        ngl=base.ngl,
+        cpu_moe_mode=base.cpu_moe_mode,
+        moe_cache_mib=base.moe_cache_mib,
+        mtp_n_max=base.mtp_n_max,
+    )
+
+
+def align_down(val: int, step: int) -> int:
+    return max(step, (val // step) * step)
+
+
+def probe_and_verify_group(
+    args: argparse.Namespace,
+    model: ModelCandidate,
+    image: str,
+    base_case: CaseConfig,
+    tracker: ActiveContainer,
+    probe_pair: tuple[int, int],
+    base_step: int,
+    group_idx: int,
+    total_groups: int,
+    ngl_count: int,
+    known_ctx_train: int | None,
+) -> tuple[list[BenchResult], int | None]:
+    """Run a 2-point --no-decode VRAM probe, project max safe ctx, and verify with decode."""
+    p1_req, p2_req = probe_pair
+    p1 = min(p1_req, known_ctx_train) if known_ctx_train else p1_req
+    c1 = make_case(base_case, p1)
+    print(
+        f"[group {group_idx}/{total_groups} | probe 1/2] {format_case_summary(model.name, c1, ngl_count)}...",
+        file=sys.stderr,
+        flush=True,
+    )
+    r1 = run_benchmark_case(args, model, image, c1, tracker, skip_decode=True)
+    log_case_result(c1, r1)
+    if r1.n_ctx_train:
+        known_ctx_train = r1.n_ctx_train
+
+    step = min(base_step, 4096) if (known_ctx_train and known_ctx_train <= 32768) else base_step
+
+    # Handle small-n_ctx_train models (e.g. Phi-4 16K) where p1 == n_ctx_train hits WARN
+    if (
+        r1.status == "READY"
+        and known_ctx_train
+        and p1 >= known_ctx_train
+        and is_over_budget(r1.fit_status, r1.vram_free_mib, args.min_free_mib)
+        and p1 > step
+    ):
+        p1 = align_down(p1 - step, step)
+        c1 = make_case(base_case, p1)
+        print(
+            f"[group {group_idx}/{total_groups} | probe 1b] Stepping down below n_ctx_train: "
+            f"{format_case_summary(model.name, c1, ngl_count)}...",
+            file=sys.stderr,
+            flush=True,
+        )
+        r1 = run_benchmark_case(args, model, image, c1, tracker, skip_decode=True)
+        log_case_result(c1, r1)
+
+    if r1.status != "READY" or is_over_budget(r1.fit_status, r1.vram_free_mib, args.min_free_mib):
+        print(
+            f"    -> Skipping group {group_idx}/{total_groups}: exceeded VRAM budget already at {p1 // 1024}K.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return ([r1], known_ctx_train)
+
+    p2 = min(p2_req, known_ctx_train) if known_ctx_train else p2_req
+    if p2 <= p1:
+        p2 = align_down(p1 - step, step) if p1 > step else p1
+
+    r2: BenchResult | None = None
+    if p2 != p1:
+        c2 = make_case(base_case, p2)
+        print(
+            f"[group {group_idx}/{total_groups} | probe 2/2] {format_case_summary(model.name, c2, ngl_count)}...",
+            file=sys.stderr,
+            flush=True,
+        )
+        r2 = run_benchmark_case(args, model, image, c2, tracker, skip_decode=True)
+        log_case_result(c2, r2)
+        if r2.n_ctx_train:
+            known_ctx_train = r2.n_ctx_train
+
+    probe_slope_32k: float | None = None
+    mib_per_tok: float | None = None
+    cand_ctx = r1.ctx_actual or p1
+
+    if r2 is not None and r2.status == "READY":
+        a, b = (r1, r2) if (r1.ctx_actual or p1) < (r2.ctx_actual or p2) else (r2, r1)
+        a_ctx, b_ctx = a.ctx_actual, b.ctx_actual
+        a_used, b_used = a.vram_used_mib, b.vram_used_mib
+        b_over = is_over_budget(b.fit_status, b.vram_free_mib, args.min_free_mib)
+
+        if b_over:
+            mid = align_down(((a_ctx or p1) + (b_ctx or p2)) // 2, step)
+            cand_ctx = mid if mid > (a_ctx or p1) else (a_ctx or p1)
+            print(
+                f"    -> [probe] Upper probe hit VRAM budget; bisecting to ctx={cand_ctx} ({cand_ctx // 1024}K).",
+                file=sys.stderr,
+                flush=True,
+            )
+        elif (
+            a_ctx
+            and b_ctx
+            and b_ctx > a_ctx
+            and a_used is not None
+            and b_used is not None
+            and a.vram_free_mib is not None
+            and b_used > a_used
+        ):
+            mib_per_tok = (b_used - a_used) / (b_ctx - a_ctx)
+            probe_slope_32k = mib_per_tok * 32768.0
+            avail_ceiling = a_used + a.vram_free_mib
+            target_used = avail_ceiling - args.target_free_mib
+            raw_ctx = a_ctx + (target_used - a_used) / mib_per_tok
+            cand_ctx = align_down(int(raw_ctx), step)
+            if known_ctx_train:
+                cand_ctx = min(cand_ctx, align_down(known_ctx_train, step))
+            cand_ctx = max(cand_ctx, a_ctx)
+            print(
+                f"    -> [probe] Slope=+{probe_slope_32k:.0f} MiB/32K | "
+                f"projected max ctx={cand_ctx} ({cand_ctx // 1024}K) for >={args.target_free_mib} MiB free.",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    # Full decode verification at projected candidate context
+    cv = make_case(base_case, cand_ctx)
+    print(
+        f"[group {group_idx}/{total_groups} | verify] {format_case_summary(model.name, cv, ngl_count)}...",
+        file=sys.stderr,
+        flush=True,
+    )
+    rv = run_benchmark_case(args, model, image, cv, tracker, skip_decode=False)
+    rv.probe_mib_per_32k = probe_slope_32k
+    log_case_result(cv, rv)
+
+    verified: list[BenchResult] = [rv]
+
+    # Single-step boundary refinement if projection landed slightly over or under budget
+    if (
+        rv.status != "READY" or is_over_budget(rv.fit_status, rv.vram_free_mib, args.min_free_mib)
+    ) and cand_ctx > step:
+        down_ctx = align_down(cand_ctx - step, step)
+        cd = make_case(base_case, down_ctx)
+        print(
+            f"[group {group_idx}/{total_groups} | step-down] {format_case_summary(model.name, cd, ngl_count)}...",
+            file=sys.stderr,
+            flush=True,
+        )
+        rd = run_benchmark_case(args, model, image, cd, tracker, skip_decode=False)
+        rd.probe_mib_per_32k = probe_slope_32k
+        log_case_result(cd, rd)
+        verified.insert(0, rd)
+    elif (
+        rv.status == "READY"
+        and rv.fit_status in ("PASS", "OFF")
+        and rv.vram_free_mib is not None
+        and mib_per_tok is not None
+        and rv.vram_free_mib >= args.target_free_mib + int(mib_per_tok * step)
+        and (not known_ctx_train or cand_ctx + step <= known_ctx_train)
+    ):
+        up_ctx = cand_ctx + step
+        cu = make_case(base_case, up_ctx)
+        print(
+            f"[group {group_idx}/{total_groups} | step-up] {format_case_summary(model.name, cu, ngl_count)}...",
+            file=sys.stderr,
+            flush=True,
+        )
+        ru = run_benchmark_case(args, model, image, cu, tracker, skip_decode=False)
+        ru.probe_mib_per_32k = probe_slope_32k
+        log_case_result(cu, ru)
+        verified.append(ru)
+
+    return (verified, known_ctx_train)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Sweep llama.cpp context limits via rootless Podman and report VRAM/fit/speed.",
+        description="Sweep llama.cpp context limits, layer/MoE offloading, and MTP via rootless Podman.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     parser.add_argument("--list", action="store_true", help="List discovered GGUF models and exit.")
@@ -693,6 +1351,38 @@ def main() -> int:
         "--ctx",
         default=None,
         help=f"Comma-separated context sizes (supports 'k' suffix, e.g. 8k,16k,32k). Default: {DEFAULT_CTX_LIST} (auto-capped at model n_ctx_train).",
+    )
+    parser.add_argument(
+        "--auto-ctx",
+        action="store_true",
+        help="Run a fast 2-point --no-decode VRAM probe per group, project max safe ctx, and verify with decode.",
+    )
+    parser.add_argument(
+        "--probe-ctx",
+        default=DEFAULT_PROBE_CTX,
+        help="Two comma-separated contexts used by --auto-ctx to measure VRAM slope (e.g. 16k,48k).",
+    )
+    parser.add_argument(
+        "--ctx-step",
+        default=DEFAULT_CTX_STEP,
+        help="Context alignment step for --auto-ctx projections and boundary refinement (e.g. 16k).",
+    )
+    parser.add_argument(
+        "--target-free-mib",
+        type=int,
+        default=1024,
+        help="Target free VRAM headroom in MiB for --auto-ctx context projection.",
+    )
+    parser.add_argument(
+        "--min-free-mib",
+        type=int,
+        default=256,
+        help="Minimum free VRAM guard in MiB (triggers early-stop and skips decode unless --decode-all).",
+    )
+    parser.add_argument(
+        "--no-early-stop",
+        action="store_true",
+        help="Continue testing larger --ctx values in a group even after fit=WARN or low free VRAM.",
     )
     parser.add_argument(
         "--kv",
@@ -707,25 +1397,158 @@ def main() -> int:
     )
     parser.add_argument("--fit", choices=["on", "off"], default="on", help="Enable llama.cpp --fit.")
     parser.add_argument("--fit-target", type=int, default=256, help="VRAM margin in MiB for --fit-target.")
-    parser.add_argument("--ngl", default="all", help="Value for -ngl / --n-gpu-layers.")
+    parser.add_argument(
+        "--ngl",
+        default="all",
+        help="Comma-separated values for -ngl / --n-gpu-layers (e.g. all, or 20,30,40,all).",
+    )
+    parser.add_argument(
+        "--cpu-moe",
+        action="store_true",
+        help="Keep all MoE expert weights in system RAM (--cpu-moe).",
+    )
+    parser.add_argument(
+        "--n-cpu-moe",
+        default=None,
+        help="Comma-separated layer counts for --n-cpu-moe (e.g. 20,30,40; overrides --cpu-moe).",
+    )
+    parser.add_argument(
+        "--moe-cache-mib",
+        default=None,
+        help="Comma-separated GPU MoE expert cache sizes in MiB (e.g. 0,2048,4096,5120).",
+    )
+    parser.add_argument(
+        "--moe-cache-cpu-share",
+        type=float,
+        default=None,
+        help="Share of MoE cache misses computed on CPU (0.0 to 1.0, --moe-cache-cpu-share).",
+    )
+    parser.add_argument(
+        "--load-mode",
+        choices=["auto", "none", "mmap", "mlock", "mmap+mlock", "dio"],
+        default=None,
+        help="Model loading mode (--load-mode, e.g. mmap for SSD engram).",
+    )
+    parser.add_argument(
+        "--lazy-mode",
+        choices=["auto", "on", "off"],
+        default=None,
+        help="On-demand tensor paging (--lazy-mode, e.g. on for Qwen4 engram).",
+    )
+    parser.add_argument(
+        "-ot",
+        "--override-tensor",
+        action="append",
+        default=[],
+        help="Tensor buffer override passed to --override-tensor (repeatable, e.g. -ot per_layer_token_embd=CPU).",
+    )
+    parser.add_argument(
+        "--mtp",
+        choices=["off", "on", "both"],
+        default="off",
+        help="MTP speculative decoding mode (uses --spec-type draft-mtp and companion mtp-*.gguf if present).",
+    )
+    parser.add_argument(
+        "--spec-draft-n-max",
+        default="2",
+        help="Comma-separated draft depths for --spec-draft-n-max when --mtp is on/both (e.g. 1,2).",
+    )
+    parser.add_argument(
+        "--spec-draft-p-min",
+        type=float,
+        default=None,
+        help="Minimum draft probability for --spec-draft-p-min when --mtp is on/both (e.g. 0.1).",
+    )
+    parser.add_argument(
+        "--extra-arg",
+        action="append",
+        default=[],
+        help="Extra raw CLI argument forwarded to llama-server (repeatable, e.g. --extra-arg=--reasoning --extra-arg=off).",
+    )
     parser.add_argument("-np", "--parallel", type=int, default=1, help="Number of parallel slots (-np).")
     parser.add_argument("--flash-attn", default="on", help="Value for --flash-attn.")
+    parser.add_argument(
+        "--cpu",
+        action="store_true",
+        help="Run CPU-only benchmarks (no GPU device, defaults: --ngl 0, --fit off, --threads 8, --data-dir .../llama-cpp-cpu).",
+    )
+    parser.add_argument(
+        "--threads",
+        type=int,
+        default=None,
+        help="CPU thread count forwarded via --threads (defaults to 8 when --cpu is set).",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=["chat", "embedding", "rerank"],
+        default="chat",
+        help="Workload type: chat (/v1/chat/completions), embedding (/v1/embeddings), or rerank (/v1/rerank).",
+    )
+    parser.add_argument(
+        "--pooling",
+        choices=["none", "mean", "cls", "last", "rank"],
+        default=None,
+        help="Pooling mode for embedding/rerank (defaults to 'last' for embedding, 'rank' for rerank).",
+    )
+    parser.add_argument(
+        "--ubatch-size",
+        type=int,
+        default=None,
+        help="Physical batch size forwarded via --ubatch-size (defaults to min(ctx, 8192) for embedding/rerank).",
+    )
     parser.add_argument("--device", default="nvidia.com/gpu=all", help="GPU device passed to podman --device.")
     parser.add_argument("--image", help="Container image (auto-detects local llama.cpp:server-* image if omitted).")
     parser.add_argument("--user", default=DEFAULT_USER, help="User owning rootless Podman and model cache ('' for current).")
-    parser.add_argument("--data-dir", default=DEFAULT_DATA_DIR, help="Host llama-cpp data directory containing cache/ and models/.")
+    parser.add_argument(
+        "--data-dir",
+        default=None,
+        help=f"Host llama-cpp data directory containing cache/ and models/ (default: {DEFAULT_DATA_DIR}, or {DEFAULT_CPU_DATA_DIR} with --cpu).",
+    )
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Localhost port bound for temporary test server.")
     parser.add_argument("--no-decode", action="store_true", help="Skip generation sanity check (faster VRAM-only sweep).")
+    parser.add_argument(
+        "--decode-all",
+        action="store_true",
+        help="Run decode even on fit=WARN or low-VRAM cases (default skips decode on over-budget cases).",
+    )
+    parser.add_argument(
+        "--decode-tokens",
+        type=int,
+        default=128,
+        help="max_tokens for the decode throughput measurement request.",
+    )
+    parser.add_argument(
+        "--decode-runs",
+        type=int,
+        default=None,
+        help="Timed decode passes per chat case, reporting the final warm pass (default: 2 for --lazy-mode on or MoE offload, else 1).",
+    )
     parser.add_argument(
         "--stress-tokens",
         type=int,
         default=0,
         help="Send a synthetic long prompt of ~N tokens per case to test prefill speed & dynamic VRAM.",
     )
-    parser.add_argument("--startup-timeout", type=int, default=90, help="Seconds to wait for /health per case.")
+    parser.add_argument("--startup-timeout", type=int, default=120, help="Seconds to wait for /health per case.")
     parser.add_argument("--stress-timeout", type=int, default=300, help="Seconds to wait for long-prompt completion.")
     parser.add_argument("-o", "--output", help="Optional path to save the Markdown report.")
     args = parser.parse_args()
+
+    if args.data_dir is None:
+        args.data_dir = DEFAULT_CPU_DATA_DIR if args.cpu else DEFAULT_DATA_DIR
+
+    if args.cpu:
+        if args.threads is None:
+            args.threads = 8
+        if args.ngl == "all":
+            args.ngl = "0"
+        args.fit = "off"
+
+    if args.decode_runs is None:
+        args.decode_runs = 2 if (args.lazy_mode == "on" or args.cpu_moe or args.n_cpu_moe is not None) else 1
+    if args.decode_runs < 1:
+        print("Error: --decode-runs must be >= 1.", file=sys.stderr)
+        return 2
 
     if args.list:
         models = discover_models(args.data_dir, args.user)
@@ -733,9 +1556,37 @@ def main() -> int:
             print(f"No .gguf models found under {args.data_dir}/{{cache,models}}")
             return 1
         for m in models:
-            mm = f" + {os.path.basename(m.mmproj_path)}" if m.mmproj_path else ""
-            print(f"- {m.name} ({m.size_bytes / (1024**3):.2f} GiB){mm}\n  {m.gguf_path}")
+            extras: list[str] = []
+            if m.mmproj_path:
+                extras.append(os.path.basename(m.mmproj_path))
+            if m.mtp_path:
+                extras.append(os.path.basename(m.mtp_path))
+            extra_str = f" + {' + '.join(extras)}" if extras else ""
+            print(f"- {m.name} ({m.size_bytes / (1024**3):.2f} GiB){extra_str}\n  {m.gguf_path}")
         return 0
+
+    if args.auto_ctx and args.cpu:
+        print("Error: --auto-ctx projects GPU VRAM limits and is not used with --cpu; pass --ctx (or omit for CPU defaults).", file=sys.stderr)
+        return 2
+
+    if args.auto_ctx and args.ctx is not None:
+        print(
+            "Error: --auto-ctx and --ctx are mutually exclusive; use --probe-ctx to customize probe points.",
+            file=sys.stderr,
+        )
+        return 2
+
+    probe_pair: tuple[int, int] = (16384, 49152)
+    ctx_step = parse_ctx_token(args.ctx_step)
+    if ctx_step <= 0:
+        print("Error: --ctx-step must be positive.", file=sys.stderr)
+        return 2
+    if args.auto_ctx:
+        probe_ctxs = sorted(parse_ctx_token(t) for t in args.probe_ctx.split(",") if t.strip())
+        if len(probe_ctxs) != 2 or probe_ctxs[0] <= 0 or probe_ctxs[0] == probe_ctxs[1]:
+            print("Error: --probe-ctx must specify two distinct positive context sizes (e.g. 16k,48k).", file=sys.stderr)
+            return 2
+        probe_pair = (probe_ctxs[0], probe_ctxs[1])
 
     try:
         model = resolve_model(args.model, args.data_dir, args.user)
@@ -743,15 +1594,45 @@ def main() -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-    image = args.image or detect_image(args.user)
+    image = args.image or detect_image(args.user, cpu_only=args.cpu)
     if not image:
-        print("Error: No local llama.cpp:server-* image found; pass --image explicitly.", file=sys.stderr)
+        kind = "CPU" if args.cpu else "GPU (-cuda/-rocm/-vulkan/-intel)"
+        print(
+            f"Error: No local {kind} llama.cpp:server* image found; wait for image pull or pass --image explicitly.",
+            file=sys.stderr,
+        )
         return 1
 
     custom_ctx = args.ctx is not None
-    ctx_raw = args.ctx if custom_ctx else DEFAULT_CTX_LIST
+    if args.ctx is not None:
+        ctx_raw: str = args.ctx
+    elif args.cpu:
+        ctx_raw = "8k" if args.mode in ("embedding", "rerank") else "16k"
+    else:
+        ctx_raw = DEFAULT_CTX_LIST
     ctx_values = [parse_ctx_token(t) for t in ctx_raw.split(",") if t.strip()]
     kv_values = [t.strip() for t in args.kv.split(",") if t.strip()]
+    ngl_values = [t.strip() for t in args.ngl.split(",") if t.strip()]
+
+    if args.n_cpu_moe is not None:
+        cpu_moe_modes = [t.strip() for t in args.n_cpu_moe.split(",") if t.strip()]
+    elif args.cpu_moe:
+        cpu_moe_modes = ["all"]
+    else:
+        cpu_moe_modes = [""]
+
+    if args.moe_cache_mib is not None:
+        moe_cache_values: list[int | None] = [int(t.strip()) for t in args.moe_cache_mib.split(",") if t.strip()]
+    else:
+        moe_cache_values = [None]
+
+    mtp_depths = [int(t.strip()) for t in args.spec_draft_n_max.split(",") if t.strip()]
+    if args.mtp == "both":
+        mtp_values: list[int | None] = [None, *mtp_depths]
+    elif args.mtp == "on":
+        mtp_values = list(mtp_depths)
+    else:
+        mtp_values = [None]
 
     if args.mmproj == "both":
         mmproj_modes = [True, False] if model.mmproj_path else [False]
@@ -765,8 +1646,12 @@ def main() -> int:
     else:
         mmproj_modes = [bool(model.mmproj_path)]
 
-    gpu_name, idle_used, idle_free, idle_total = query_gpu()
-    if idle_used is not None and idle_used > 1024:
+    if args.cpu:
+        gpu_name, idle_used, idle_free, idle_total = ("CPU-only", None, None, None)
+    else:
+        gpu_name, idle_used, idle_free, idle_total = query_gpu()
+    ram_idle = query_ram()
+    if not args.cpu and idle_used is not None and idle_used > 1024:
         print(
             f"Warning: GPU already has {idle_used} MiB in use (is llama-cpp.service loaded?). "
             "VRAM measurements may be skewed.",
@@ -783,14 +1668,49 @@ def main() -> int:
     signal.signal(signal.SIGINT, handle_sig)
     signal.signal(signal.SIGTERM, handle_sig)
 
+    group_bases = [
+        CaseConfig(
+            ctx=0,
+            kv_type=kv_type,
+            use_mmproj=use_mmproj,
+            ngl=ngl,
+            cpu_moe_mode=cpu_moe_mode,
+            moe_cache_mib=moe_cache_mib,
+            mtp_n_max=mtp_n_max,
+        )
+        for kv_type in kv_values
+        for use_mmproj in mmproj_modes
+        for ngl in ngl_values
+        for cpu_moe_mode in cpu_moe_modes
+        for moe_cache_mib in moe_cache_values
+        for mtp_n_max in mtp_values
+    ]
+
     results: list[BenchResult] = []
-    total_cases = len(kv_values) * len(mmproj_modes) * len(ctx_values)
-    idx = 0
     known_ctx_train: int | None = None
 
     try:
-        for kv_type in kv_values:
-            for use_mmproj in mmproj_modes:
+        if args.auto_ctx:
+            total_groups = len(group_bases)
+            for g_idx, base in enumerate(group_bases, start=1):
+                group_results, known_ctx_train = probe_and_verify_group(
+                    args,
+                    model,
+                    image,
+                    base,
+                    tracker,
+                    probe_pair,
+                    ctx_step,
+                    g_idx,
+                    total_groups,
+                    len(ngl_values),
+                    known_ctx_train,
+                )
+                results.extend(group_results)
+        else:
+            total_cases = len(group_bases) * len(ctx_values)
+            idx = 0
+            for base in group_bases:
                 for ctx in ctx_values:
                     idx += 1
                     if not custom_ctx and known_ctx_train and ctx > known_ctx_train:
@@ -801,28 +1721,36 @@ def main() -> int:
                             flush=True,
                         )
                         continue
+                    case = make_case(base, ctx)
                     print(
-                        f"[{idx}/{total_cases}] Testing {model.name} | ctx={ctx} ({ctx // 1024}K) | "
-                        f"kv={kv_type} | mmproj={'on' if use_mmproj else 'off'}...",
+                        f"[{idx}/{total_cases}] Testing {format_case_summary(model.name, case, len(ngl_values))}...",
                         file=sys.stderr,
                         flush=True,
                     )
-                    res = run_benchmark_case(args, model, image, ctx, kv_type, use_mmproj, tracker)
+                    res = run_benchmark_case(args, model, image, case, tracker)
                     if res.n_ctx_train:
                         known_ctx_train = res.n_ctx_train
                     results.append(res)
-                    print(
-                        f"    -> {res.status} | props.n_ctx={res.ctx_actual} | "
-                        f"VRAM={res.vram_used_mib} MiB ({res.vram_free_mib} free) | fit={res.fit_status}"
-                        + (f" | decode={res.decode_tps:.1f} t/s" if res.decode_tps else "")
-                        + (f" | {res.note}" if res.status != "READY" and res.note else ""),
-                        file=sys.stderr,
-                        flush=True,
-                    )
+                    log_case_result(case, res)
+
+                    if not args.no_early_stop and (
+                        res.status != "READY"
+                        or is_over_budget(res.fit_status, res.vram_free_mib, args.min_free_mib)
+                    ):
+                        remaining_in_group = len(ctx_values) - (ctx_values.index(ctx) + 1)
+                        if remaining_in_group > 0:
+                            idx += remaining_in_group
+                            print(
+                                f"    -> Early-stopping {remaining_in_group} larger ctx case(s) in this group "
+                                "(pass --no-early-stop to test full grid).",
+                                file=sys.stderr,
+                                flush=True,
+                            )
+                        break
     finally:
         tracker.cleanup()
 
-    report = format_report(gpu_name, (idle_used, idle_free, idle_total), model, image, args, results)
+    report = format_report(gpu_name, (idle_used, idle_free, idle_total), ram_idle, model, image, args, results)
     print()
     print(report, end="")
 
