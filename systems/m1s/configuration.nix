@@ -36,8 +36,19 @@
   hardware.deviceTree.enable = true;
   hardware.deviceTree.name = "rockchip/rk3566-odroid-m1s.dtb";
 
-  # Disable unneeded hardware daemons on headless server (ROI-20 / SEC-12)
+  # Disable unneeded hardware daemons on headless server
   hardware.bluetooth.enable = false;
+
+  # Disabled on headless server: HDMI console uses kernel DRM (rockchipdrm) without Mesa,
+  # and no containers use host 3D/OpenCL (Immich ML -armnn requires vendor libmali.so + /dev/mali0,
+  # not mainline Panfrost; future 3D containers bundle their own Mesa and only need /dev/dri/renderD128).
+  # hardware.graphics = {
+  #   enable = true;
+  #   extraPackages = with pkgs; [
+  #     mesa.opencl # Rusticl OpenCL on Panfrost
+  #   ];
+  # };
+
   services.pulseaudio.enable = false;
 
   # Disable standard EFI bootloaders to avoid conflicts
@@ -50,12 +61,31 @@
   boot.kernel.sysctl = {
     # Memory overcommit required for Redis/Valkey (Authelia session cache) background saving
     "vm.overcommit_memory" = 1;
+    # Zram-only swap tuning: disable HDD swap readahead and favor zram over dropping NVMe page cache
+    "vm.swappiness" = 133;
+    "vm.page-cluster" = 0;
+    "vm.watermark_boost_factor" = 0;
+    "vm.watermark_scale_factor" = 125;
   };
+
+  boot.tmp.cleanOnBoot = true;
 
   zramSwap = {
     enable = true;
-    memoryPercent = 40;
+    memoryPercent = 50;
     algorithm = "zstd";
+  };
+
+  # Cap journald size (/var/log/journal is persisted to NVMe via nsPersistence below)
+  services.journald.extraConfig = ''
+    SystemMaxUse=250M
+    RuntimeMaxUse=64M
+  '';
+
+  # Prevent local Nix builds from saturating 4x Cortex-A55 cores or starving DNS/auth services
+  nix.settings = {
+    max-jobs = 2;
+    cores = 2;
   };
 
   # CONFIG: Sops Secret Files
@@ -113,6 +143,29 @@
     # Required for Antigravity AI / VS Code server (enables nix-ld and auto-fix patching for .antigravity-ide-server)
     nsVscodeServer.enable = true;
   };
+
+  # Move high-wear / burst writes off soldered eMMC onto NVMe (@state).
+  # Declared directly via impermanence (not nsPersistence.extraDirectories) to preserve exact group/mode bits.
+  environment.persistence."${systemInfo.persistStateDir}".directories = [
+    {
+      directory = "/var/log/journal";
+      user = "root";
+      group = "systemd-journal";
+      mode = "2755";
+    }
+    {
+      directory = "/tmp";
+      user = "root";
+      group = "root";
+      mode = "1777";
+    }
+    {
+      directory = "/var/tmp";
+      user = "root";
+      group = "root";
+      mode = "1777";
+    }
+  ];
 
   # Permissions Fix for Podman on Btrfs
   # This ensures Btrfs can delete subvolumes without sudo
@@ -296,7 +349,6 @@
   # Only host-specific overrides are set here.
   # users.users
 
-  # Disable man-db index cache generation to avoid `mandb: whatis parse for ... failed`
-  # warnings and significantly speed up system rebuilds on ARM (ODROID-M1S).
-  documentation.man.cache.enable = false;
+  # Disable local docs/man generation to avoid mandb warnings and speed up ARM rebuilds
+  documentation.enable = false;
 }
