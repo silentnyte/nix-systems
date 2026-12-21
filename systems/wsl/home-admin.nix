@@ -1,4 +1,5 @@
 {
+  config,
   pkgs,
   lib,
   inputs,
@@ -6,7 +7,9 @@
   systemsConfig,
   unstable,
   ...
-}: {
+}: let
+  hfTokenPath = config.sops.secrets."llama-cpp/hf_token".path;
+in {
   imports = [
     ../../home/home-admin.nix # Import base admin config
   ];
@@ -29,6 +32,19 @@
     SOPS_CONFIG = "${systemInfo.persistStorageDir}/nix-platform/nix-private/secrets/.sops.yaml";
     SOPS_AGE_KEY_FILE = "${systemInfo.persistStorageDir}/nix-platform/nix-private/secrets/keys.txt";
   };
+
+  # Load HF_TOKEN from sops-nix at shell init so the secret never enters /nix/store
+  programs.fish.shellInit = ''
+    if test -r ${hfTokenPath}
+      set -gx HF_TOKEN (string trim < ${hfTokenPath})
+    end
+  '';
+
+  programs.bash.initExtra = ''
+    if [ -r "${hfTokenPath}" ]; then
+      export HF_TOKEN="$(tr -d '\r\n' < "${hfTokenPath}")"
+    fi
+  '';
 
   # Automatically ensure git hooks and central configurations are installed
   home.activation.installGitHooks = lib.hm.dag.entryAfter ["writeBoundary"] ''

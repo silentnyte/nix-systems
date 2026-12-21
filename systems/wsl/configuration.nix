@@ -1,4 +1,5 @@
 {
+  lib,
   pkgs,
   systemInfo,
   systemsConfig,
@@ -64,6 +65,8 @@
   modules.sops.sopsFiles = [
     "apps-vops/apps-apps.yaml"
   ];
+  # Allow admin (primary group users) to read llama-cpp/hf_token alongside vops
+  sops.secrets."llama-cpp/hf_token".mode = lib.mkForce "0440";
 
   # CONFIG: Enable NixOS System Modules
   nsModules = {
