@@ -33,8 +33,12 @@
     "panfrost"
   ];
 
-  hardware.deviceTree.enable = true;
-  hardware.deviceTree.name = "rockchip/rk3566-odroid-m1s.dtb";
+  hardware.deviceTree = {
+    enable = true;
+    name = "rockchip/rk3566-odroid-m1s.dtb";
+    # Match basename only (nixpkgs uses `find -name` + `cp --parents`); avoids copying ~152 MB of unused DTBs to /boot
+    filter = "rk3566-odroid-m1s.dtb";
+  };
 
   # Disable unneeded hardware daemons on headless server
   hardware.bluetooth.enable = false;
@@ -56,7 +60,10 @@
   boot.loader.systemd-boot.enable = lib.mkForce false;
 
   # Enable generic extlinux.conf generation, which U-Boot supports natively
-  boot.loader.generic-extlinux-compatible.enable = lib.mkDefault true;
+  boot.loader.generic-extlinux-compatible = {
+    enable = lib.mkDefault true;
+    configurationLimit = 3;
+  };
 
   boot.kernel.sysctl = {
     # Memory overcommit required for Redis/Valkey (Authelia session cache) background saving
