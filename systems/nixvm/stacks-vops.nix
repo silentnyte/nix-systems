@@ -136,6 +136,16 @@ in {
       enable = true;
     };
 
+    immich = {
+      enable = true;
+      mlOnly = true;
+      machineLearning = {
+        # Intel Alder Lake-UP3 Iris Xe iGPU passed through to nixvm
+        backend = "openvino";
+        devices = ["/dev/dri:/dev/dri"];
+      };
+    };
+
     jellyfin = {
       enable = true;
       oidc = {

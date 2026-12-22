@@ -146,6 +146,11 @@ in {
     immich = {
       enable = true;
       dbPassword = config.sops.secrets."immich/db_password".path;
+      # Prefer GPU-accelerated remote ML on nixvm, falling back to local pod ML when unavailable
+      settings.machineLearning.urls = [
+        "https://immich-ml.${systemInfo.domain}"
+        "http://immich-machine-learning:3003"
+      ];
       oidc = {
         enable = true;
         clientSecret = config.sops.secrets."immich/oidc_client_secret".path;
