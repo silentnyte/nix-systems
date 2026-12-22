@@ -146,11 +146,26 @@ in {
     immich = {
       enable = true;
       dbPassword = config.sops.secrets."immich/db_password".path;
-      # Prefer GPU-accelerated remote ML on nixvm, falling back to local pod ML when unavailable
-      settings.machineLearning.urls = [
-        "https://immich-ml.${systemInfo.domain}"
-        "http://immich-machine-learning:3003"
-      ];
+      settings = {
+        # Prefer GPU-accelerated remote ML on nixvm, falling back to local pod ML when unavailable
+        machineLearning.urls = [
+          "https://immich-ml.${systemInfo.domain}"
+          # "http://immich-machine-learning:3003"
+        ];
+        # Cap local background job concurrency on 4x Cortex-A55 cores to prevent CPU starvation during bulk uploads
+        job = {
+          backgroundTask.concurrency = 2;
+          editor.concurrency = 1;
+          library.concurrency = 2;
+          metadataExtraction.concurrency = 2;
+          migration.concurrency = 2;
+          notifications.concurrency = 2;
+          search.concurrency = 2;
+          sidecar.concurrency = 2;
+          thumbnailGeneration.concurrency = 1;
+          workflow.concurrency = 2;
+        };
+      };
       oidc = {
         enable = true;
         clientSecret = config.sops.secrets."immich/oidc_client_secret".path;
@@ -287,4 +302,7 @@ in {
       };
     };
   };
+
+  # Deprioritize Immich CPU scheduling on m1s so bulk ingestion yields to DNS, auth, and proxy services
+  virtualisation.quadlet.containers.immich-main.serviceConfig.CPUWeight = 20;
 }
