@@ -26,6 +26,10 @@
         "${systemInfo.persistBackupDir}/repos"
       ]
       ++ dbHooks.paths;
+    # Re-downloadable ONNX models and OpenVINO JIT cache
+    exclude = [
+      "**/immich/model-cache"
+    ];
     encryption = {
       mode = "repokey-blake2";
       passCommand = "cat ${config.sops.secrets."borg-nixvm/passphrase".path}";

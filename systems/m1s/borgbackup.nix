@@ -25,6 +25,10 @@
         "${systemInfo.persistStateDir}/home/vops/stacks/data"
       ]
       ++ dbHooks.paths;
+    # Re-downloadable ONNX models
+    exclude = [
+      "**/immich/model-cache"
+    ];
     encryption = {
       mode = "repokey-blake2";
       passCommand = "cat ${config.sops.secrets."borg-m1s/passphrase".path}";
