@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+#
+# Live-reload Blocky's external allowlist and custom denylist on a host without
+# restarting Blocky or performing a full NixOS rebuild by pushing allowlist.txt
+# and denylist.txt over SSH and calling POST /api/lists/refresh.
+#
+# Usage:
+#   blocky-sync [--dry-run] [--no-refresh] [host]
+#
+# Examples:
+#   blocky-sync
+#   blocky-sync m1s
+#   blocky-sync --dry-run
+#
+
+set -euo pipefail
+
+show_help() {
+  cat <<EOF
+Usage: blocky-sync [--dry-run] [--no-refresh] [host]
+
+Pushes Blocky's allowlist.txt and denylist.txt to the target host over SSH and
+triggers a live list refresh via POST /api/lists/refresh (zero downtime, no
+container restart or NixOS rebuild required).
+
+Arguments:
+  [host]             Host running Blocky (default: m1s)
+
+Options:
+  -n, --dry-run      Display allowlist.txt and denylist.txt without pushing or refreshing
+      --no-refresh   Push list files without calling /api/lists/refresh
+  -h, --help         Show this help message and exit
+
+Environment overrides:
+  SSH_USER           SSH user running the Blocky quadlet (default: vops)
+  PLATFORM_DIR       Base directory of nix-platform (default: /persist/storage/nix-platform)
+  NH_PRIVATE         Private flake directory (default: \$PLATFORM_DIR/nix-private)
+  BLOCKY_LISTS_DIR   Local directory containing allowlist.txt and denylist.txt
+  REMOTE_CONFIG_DIR  Destination config dir on host (default: /home/\$SSH_USER/stacks/config/blocky)
+  BLOCKY_API_URL     Blocky HTTP API base URL on host (default: http://127.0.0.1:4000)
+EOF
+}
+
+DRY_RUN=false
+NO_REFRESH=false
+POSITIONAL=()
+
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run|-n)
+      DRY_RUN=true
+      ;;
+    --no-refresh)
+      NO_REFRESH=true
+      ;;
+    --help|-h)
+      show_help
+      exit 0
+      ;;
+    -*)
+      echo "Error: Unknown option '$arg'" >&2
+      show_help >&2
+      exit 1
+      ;;
+    *)
+      POSITIONAL+=("$arg")
+      ;;
+  esac
+done
+
+HOST="${POSITIONAL[0]:-m1s}"
+PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
+BLOCKY_LISTS_DIR="${BLOCKY_LISTS_DIR:-${PLATFORM_DIR}/nix-quadlet-stacks/quadlet-stacks/blocky}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+NH_PRIVATE="${NH_PRIVATE:-${PLATFORM_DIR}/nix-private}"
+SSH_USER="${SSH_USER:-vops}"
+REMOTE_CONFIG_DIR="${REMOTE_CONFIG_DIR:-/home/${SSH_USER}/stacks/config/blocky}"
+BLOCKY_API_URL="${BLOCKY_API_URL:-http://127.0.0.1:4000}"
+
+LIST_FILES=("allowlist.txt" "denylist.txt")
+for f in "${LIST_FILES[@]}"; do
+  if [ ! -f "${BLOCKY_LISTS_DIR}/${f}" ]; then
+    echo "Error: List file '${BLOCKY_LISTS_DIR}/${f}' does not exist." >&2
+    exit 1
+  fi
+done
+
+# shellcheck source=lib/resolve-host.sh
+source "${SCRIPT_DIR}/lib/resolve-host.sh"
+
+echo "→ Resolving Tailscale IP (tsIP) for '${HOST}'..."
+HOST_IP=$(resolve_ts_ip "$HOST")
+if [ -z "$HOST_IP" ]; then
+  echo "Error: Could not resolve Tailscale IP (tsIP) for host '${HOST}' from ${NH_PRIVATE}/system-info.nix" >&2
+  exit 1
+fi
+
+echo "  Target host: ${HOST} (${SSH_USER}@${HOST_IP})"
+echo "  Source dir:  ${BLOCKY_LISTS_DIR}"
+
+if [ "$DRY_RUN" = true ]; then
+  for f in "${LIST_FILES[@]}"; do
+    echo ""
+    echo "=== [DRY RUN] ${f} ==="
+    cat "${BLOCKY_LISTS_DIR}/${f}"
+    echo "======================="
+  done
+  echo ""
+  echo "✓ Dry run complete. No files were written to ${HOST}."
+  exit 0
+fi
+
+for f in "${LIST_FILES[@]}"; do
+  echo "→ Pushing ${f} to ${HOST} (${REMOTE_CONFIG_DIR}/${f})..."
+  ssh "${SSH_USER}@${HOST_IP}" "bash -c 'mkdir -p \"\$1\" && tmp=\"\$1/\$2.tmp.\$\$\" && cat > \"\$tmp\" && chmod 640 \"\$tmp\" && mv \"\$tmp\" \"\$1/\$2\"' _ '${REMOTE_CONFIG_DIR}' '${f}'" < "${BLOCKY_LISTS_DIR}/${f}"
+done
+
+if [ "$NO_REFRESH" = true ]; then
+  echo "✓ Deployed list files to ${HOST} (--no-refresh set)."
+  exit 0
+fi
+
+echo "→ Triggering Blocky live list refresh on ${HOST}..."
+ssh "${SSH_USER}@${HOST_IP}" "curl -fsS -X POST '${BLOCKY_API_URL}/api/lists/refresh'"
+echo "✓ Blocky lists refreshed live on ${HOST}!"
