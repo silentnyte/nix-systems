@@ -24,6 +24,20 @@
   # QEMU Guest Agent enables fsfreeze snapshots from Proxmox VE
   services.qemuGuest.enable = true;
 
+  # Intel Alder Lake-UP3 Iris Xe iGPU passthrough for hardware-accelerated ML (OpenVINO) and media
+  hardware = {
+    # Provides i915 Alder Lake-P/UP3 DMC/GuC/HuC firmware (linux-firmware)
+    enableRedistributableFirmware = true;
+    graphics = {
+      enable = true;
+      extraPackages = with pkgs; [
+        intel-media-driver # VA-API (iHD) driver for Gen12+ Intel GPUs
+        vpl-gpu-rt # oneVPL runtime for QuickSync
+        intel-compute-runtime # OpenCL / Level Zero runtime for OpenVINO
+      ];
+    };
+  };
+
   # Memory overcommit required for Redis/Valkey (Paperless task queue) background saving
   boot.kernel.sysctl = {
     "vm.overcommit_memory" = 1;
@@ -185,8 +199,11 @@
   ];
 
   # Base user attributes are generated from systems/system-users.nix via systems/users-module.nix.
-  # Only host-specific overrides are set here.
-  # users.users
+  # Append GPU device groups at mkDefault priority so they merge with vops's registry extraGroups.
+  users.users.vops.extraGroups = lib.mkDefault [
+    "render"
+    "video"
+  ];
 
   # Sops Templates for Container Environment Files (decrypted by root at system level)
   sops.templates = {
