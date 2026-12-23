@@ -57,6 +57,17 @@ if [ -d "$PLATFORM_DIR/dashboards-src/node_modules" ]; then
     echo -e "${RED}[dashboards-src] check failed.${NC}" >&2
     FAILED=1
   fi
+  if command -v promtool >/dev/null 2>&1; then
+    echo "--- [promtool] ---"
+    if ! promtool test rules "$PLATFORM_DIR/dashboards-src/lib/promql_deltas.test.yml"; then
+      echo -e "${RED}[promtool] delta helper tests failed.${NC}" >&2
+      FAILED=1
+    fi
+  else
+    echo "WARN: promtool not found in PATH; skipping lib/promql_deltas.test.yml." >&2
+  fi
+else
+  echo "WARN: dashboards-src/node_modules missing; skipping dashboard checks." >&2
 fi
 
 if [ "$FAILED" -ne 0 ]; then
