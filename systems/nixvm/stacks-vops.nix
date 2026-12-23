@@ -122,7 +122,7 @@ in {
       enable = true;
       adminPassword = config.sops.secrets."grafana/admin_password".path;
       grafanaDashboards = lib.mkIf osConfig.nsModules.nsNodeExporter.enable [
-        "${inputs.nix-system-modules}/modules/nsNodeExporter/grafana-dashboard.json"
+        "${inputs.nix-system-modules}/modules/nsNodeExporter/grafana_metrics_dashboard.json"
       ];
       dashboards = grafanaDashboards;
       oidc = {
