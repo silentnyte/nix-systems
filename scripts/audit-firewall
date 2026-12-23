@@ -1,0 +1,689 @@
+#!/usr/bin/env bash
+#
+# Firewall & network exposure verification tool for UniFi Cloud Gateway (UCG)
+# and NixOS hosts (m1s, nixvm, vps, nixos-pc, rpi).
+#
+# Resolves host IPs, Tailscale IPs, and the LAN gateway dynamically from
+# nix-private/system-info.nix via scripts/lib/resolve-host.sh so no private
+# topology or credentials are ever hardcoded.
+#
+# Usage:
+#   audit-firewall <command> [options] [args...]
+#
+# Commands:
+#   nixos [hosts...]       Snapshot live firewall, sockets, routes, sysctls, SSH, Tailscale
+#                          (default hosts: m1s nixvm vps; also queries vps-vops CrowdSec/Headscale)
+#   ucg [--ip IP]          Export UniFi Cloud Gateway zones, policies, DNS, ACLs to JSON
+#   declared [hosts...]    Evaluate declared NixOS firewall & nftables config from flake (no SSH)
+#   scan [host]            External nmap TCP (and optional --udp) scan against public IPv4/IPv6
+#   vps-live [host]        Interactive live dump of nixos-fw, edge-nat, CrowdSec & refused packets
+#   all                    Run ucg + nixos + declared and save all reports to _logs/firewall/
+#
+# Examples:
+#   audit-firewall nixos
+#   audit-firewall nixos vps --stdout
+#   audit-firewall ucg
+#   audit-firewall declared vps m1s nixvm
+#   audit-firewall scan vps --udp
+#   audit-firewall vps-live
+#   audit-firewall all
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
+FLAKE_DIR="${NH_FLAKE:-${PLATFORM_DIR}/nix-system-config}"
+OUT_DIR="${OUT_DIR:-${PLATFORM_DIR}/_logs/firewall}"
+ADMIN_USER="${ADMIN_USER:-admin}"
+VOPS_USER="${VOPS_USER:-vops}"
+
+DEFAULT_NIXOS_HOSTS=(m1s nixvm vps)
+
+# shellcheck source=lib/resolve-host.sh
+source "${SCRIPT_DIR}/lib/resolve-host.sh"
+
+show_help() {
+  cat <<'EOF'
+Usage: audit-firewall <command> [options] [args...]
+
+Commands:
+  nixos [options] [hosts...]
+      Snapshot live nftables/iptables rules, CrowdSec bouncer sets, listening
+      sockets, interfaces, routes, forwarding/rp_filter sysctls, effective sshd
+      config, and Tailscale status across NixOS hosts.
+      Default hosts: m1s nixvm vps
+      Options:
+        -o, --output <file>   Output file path (default: _logs/firewall/nixos-firewall-report-<ts>.txt)
+        --stdout              Write report to stdout instead of a file
+
+  ucg [options]
+      Export UniFi Cloud Gateway networks, firewall zones/policies, DNS policies,
+      traffic matching lists, and ACL rules via the UniFi Integration API v1.
+      Options:
+        --ip <ip>             UCG IP override (default: $UCG_IP or m1s.gateway from system-info.nix)
+        -o, --output <file>   Output JSON path (default: _logs/firewall/unifi-firewall-report-<ts>.json)
+      Env:
+        UNIFI_API_KEY         API key (prompts silently if unset)
+        UCG_IP                UCG IP address override
+
+  declared [options] [hosts...]
+      Evaluate compiled networking.firewall & networking.nftables config from the
+      local flake without SSH.
+      Default hosts: all nixosConfigurations declared in the flake
+      Options:
+        -o, --output <file>   Save JSON/text summary to file instead of stdout
+
+  scan [options] [host]
+      Run external nmap exposure checks against a host's public IPv4 (and IPv6).
+      Default host: vps
+      Options:
+        --ip <ipv4>           Explicit IPv4 target (default: <host>.hostIP from system-info.nix)
+        --ipv6 <ipv6>         Explicit IPv6 target (default: <host>.hostIPv6 from system-info.nix)
+        --no-ipv6             Skip IPv6 scan
+        --udp                 Also run sudo nmap UDP scan on key ports (53, 3478, 5353, 41641)
+        -o, --output <file>   Save scan output to file (also prints to terminal via tee)
+
+  vps-live [host]
+      Interactive live check on a public edge host (default: vps):
+      nixos-fw, edge-nat, CrowdSec nftables tables/bouncer status, and recent refused packets.
+
+  all
+      Run ucg, nixos, and declared in sequence, saving timestamped reports to _logs/firewall/.
+
+Environment overrides:
+  PLATFORM_DIR    Workspace root (default: /persist/storage/nix-platform)
+  OUT_DIR         Report directory (default: $PLATFORM_DIR/_logs/firewall)
+  ADMIN_USER      SSH admin user (default: admin)
+  VOPS_USER       SSH container user (default: vops)
+EOF
+}
+
+timestamp() {
+  date +%Y%m%d-%H%M%S
+}
+
+ensure_out_dir() {
+  mkdir -p "$OUT_DIR"
+}
+
+run_nmap() {
+  if command -v nmap >/dev/null 2>&1; then
+    nmap "$@"
+  else
+    nix run nixpkgs#nmap -- "$@"
+  fi
+}
+
+run_sudo_nmap() {
+  if command -v nmap >/dev/null 2>&1; then
+    sudo nmap "$@"
+  else
+    local nmap_bin
+    nmap_bin="$(nix build --no-link --print-out-paths nixpkgs#nmap)/bin/nmap"
+    sudo "$nmap_bin" "$@"
+  fi
+}
+
+# Build base64-encoded POSIX sh probe so remote fish/bash login shells never mangle quoting
+build_nixos_probe_payload() {
+  base64 -w0 <<'EOF'
+echo "--- Interfaces & Addresses ---"
+ip -br addr
+echo ""
+echo "--- Routes (IPv4) ---"
+ip route
+echo ""
+echo "--- Routes (IPv6) ---"
+ip -6 route
+echo ""
+echo "--- Sysctl (forwarding & rp_filter) ---"
+sysctl net.ipv4.ip_forward net.ipv6.conf.all.forwarding net.ipv4.conf.all.rp_filter net.ipv4.conf.default.rp_filter 2>/dev/null || true
+echo ""
+echo "--- Listening Sockets ---"
+ss -tulnp
+echo ""
+echo "--- Firewall Ruleset (nftables terse / iptables fallback) ---"
+if command -v nft >/dev/null 2>&1 && [ -n "$(nft list tables 2>/dev/null || true)" ]; then
+  nft_err="$(mktemp)"
+  nft -t list ruleset 2>"$nft_err"
+  grep -v 'is managed by iptables-nft' "$nft_err" >&2 || true
+  rm -f "$nft_err"
+else
+  echo "[iptables IPv4]"
+  iptables -S 2>/dev/null || echo "(iptables unavailable)"
+  echo ""
+  echo "[ip6tables IPv6]"
+  ip6tables -S 2>/dev/null || echo "(ip6tables unavailable)"
+fi
+if systemctl list-unit-files crowdsec-firewall-bouncer.service >/dev/null 2>&1; then
+  echo ""
+  echo "--- CrowdSec Firewall Bouncer ---"
+  printf 'service-state: '
+  systemctl is-active crowdsec-firewall-bouncer.service || true
+  if command -v jq >/dev/null 2>&1; then
+    nft -j list table ip crowdsec 2>/dev/null \
+      | jq -c '.nftables[] | select(.set) | {family: .set.family, name: .set.name, count: (.set.elem // [] | length)}' || true
+    nft -j list table ip6 crowdsec6 2>/dev/null \
+      | jq -c '.nftables[] | select(.set) | {family: .set.family, name: .set.name, count: (.set.elem // [] | length)}' || true
+  fi
+fi
+echo ""
+echo "--- Effective SSH Config ---"
+sshd_bin="$(command -v sshd 2>/dev/null || systemctl show -p ExecStart --value sshd.service 2>/dev/null | sed -n 's/.*path=\([^ ;]*\).*/\1/p' | head -n1)"
+if [ -n "$sshd_bin" ] && [ -x "$sshd_bin" ] && [ -r /etc/ssh/sshd_config ]; then
+  "$sshd_bin" -T -f /etc/ssh/sshd_config 2>/dev/null | grep -iE '^(port|listenaddress|permitrootlogin|passwordauthentication|allowusers|authorizedkeysfile) ' || true
+elif [ -r /etc/ssh/sshd_config ]; then
+  grep -Ev '^[[:space:]]*(#|$)' /etc/ssh/sshd_config || true
+fi
+echo ""
+echo "--- Tailscale Status & Routing Prefs ---"
+tailscale status 2>/dev/null || echo "(tailscale not active)"
+if command -v tailscale >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+  tailscale debug prefs 2>/dev/null \
+    | jq -c '{CorpDNS, RouteAll, ShieldsUp, RunSSH, AdvertiseRoutes, ExitNodeID}' || true
+fi
+EOF
+}
+
+build_vops_probe_payload() {
+  base64 -w0 <<'EOF'
+has_crowdsec_lapi=false
+if podman inspect -f '{{.State.Running}}' crowdsec 2>/dev/null | grep -qx true; then
+  if bouncers="$(podman exec crowdsec cscli bouncers list 2>/dev/null)"; then
+    has_crowdsec_lapi=true
+    echo "--- CrowdSec Bouncers ---"
+    printf '%s\n' "$bouncers"
+    echo ""
+    echo "--- CrowdSec Machines ---"
+    podman exec crowdsec cscli machines list 2>&1 || true
+    echo ""
+    echo "--- CrowdSec Active Decisions ---"
+    podman exec crowdsec cscli decisions list 2>&1 || true
+  fi
+fi
+if podman inspect -f '{{.State.Running}}' headscale 2>/dev/null | grep -qx true; then
+  [ "$has_crowdsec_lapi" = true ] && echo ""
+  echo "--- Headscale Users ---"
+  podman exec headscale headscale users list 2>&1 || true
+  echo ""
+  echo "--- Headscale Nodes ---"
+  podman exec headscale headscale nodes list 2>&1 || true
+  echo ""
+  echo "--- Headscale Routes ---"
+  podman exec headscale headscale nodes list-routes 2>&1 || true
+  echo ""
+  echo "--- Headscale Active ACL Policy ---"
+  podman exec headscale headscale policy get 2>&1 || true
+fi
+EOF
+}
+
+cmd_nixos() {
+  local out_file=""
+  local to_stdout=false
+  local hosts=()
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -o|--output)
+        [ $# -ge 2 ] || { echo "Error: $1 requires a file path" >&2; exit 1; }
+        out_file="$2"
+        shift 2
+        ;;
+      --stdout)
+        to_stdout=true
+        shift
+        ;;
+      -h|--help)
+        show_help
+        exit 0
+        ;;
+      -*)
+        echo "Unknown option for nixos: $1" >&2
+        exit 1
+        ;;
+      *)
+        hosts+=("$(normalize_host "$1")")
+        shift
+        ;;
+    esac
+  done
+
+  if [ ${#hosts[@]} -eq 0 ]; then
+    hosts=("${DEFAULT_NIXOS_HOSTS[@]}")
+  fi
+
+  if [ "$to_stdout" = false ] && [ -z "$out_file" ]; then
+    ensure_out_dir
+    out_file="${OUT_DIR}/nixos-firewall-report-$(timestamp).txt"
+  fi
+
+  local probe_payload vops_payload
+  probe_payload="$(build_nixos_probe_payload)"
+  vops_payload="$(build_vops_probe_payload)"
+
+  local -A host_addrs=()
+  local -A host_sudo_pw=()
+  local host addr
+
+  # Pre-resolve addresses and collect sudo passwords interactively before writing report
+  for host in "${hosts[@]}"; do
+    addr="$(resolve_host_ip "$host")"
+    if [ -z "$addr" ]; then
+      echo "Warning: Could not resolve address for '${host}', skipping." >&2
+      continue
+    fi
+    host_addrs["$host"]="$addr"
+
+    if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "${ADMIN_USER}@${addr}" "sudo -n true" >/dev/null 2>&1; then
+      if ssh -o BatchMode=yes -o ConnectTimeout=5 "${ADMIN_USER}@${addr}" "true" >/dev/null 2>&1; then
+        local pw=""
+        if [ -n "${SUDO_PASSWORD:-}" ]; then
+          pw="$SUDO_PASSWORD"
+        else
+          read -rsp "sudo password for ${ADMIN_USER}@${host} (${addr}): " pw </dev/tty
+          echo "" >/dev/tty
+        fi
+        host_sudo_pw["$host"]="$pw"
+      fi
+    fi
+  done
+
+  _emit_nixos_report() {
+    local h a
+    for h in "${hosts[@]}"; do
+      a="${host_addrs[$h]:-}"
+      echo "============================================================"
+      echo "HOST: ${h} (${a:-unresolved}) — $(date -Iseconds)"
+      echo "============================================================"
+      if [ -z "$a" ]; then
+        echo "ERROR: Could not resolve IP for ${h}"
+        echo ""
+        continue
+      fi
+
+      if [ -n "${host_sudo_pw[$h]:-}" ]; then
+        printf '%s\n' "${host_sudo_pw[$h]}" \
+          | ssh -o ConnectTimeout=5 "${ADMIN_USER}@${a}" "sudo -S -p '' sh -c 'echo ${probe_payload} | base64 -d | sh'" \
+          || echo "ERROR: Failed to query ${h} (${a})"
+      else
+        ssh -o BatchMode=yes -o ConnectTimeout=5 "${ADMIN_USER}@${a}" "sudo sh -c 'echo ${probe_payload} | base64 -d | sh'" \
+          || echo "ERROR: Failed to query ${h} (${a})"
+      fi
+      echo ""
+
+      local vops_out=""
+      if vops_out="$(ssh -o BatchMode=yes -o ConnectTimeout=5 "${VOPS_USER}@${a}" "sh -c 'echo ${vops_payload} | base64 -d | sh'" 2>/dev/null)" && [ -n "$vops_out" ]; then
+        echo "============================================================"
+        echo "HOST CONTAINERS: ${h} (${VOPS_USER}@${a})"
+        echo "============================================================"
+        printf '%s\n\n' "$vops_out"
+      fi
+    done
+  }
+
+  if [ "$to_stdout" = true ]; then
+    _emit_nixos_report
+  else
+    mkdir -p "$(dirname "$out_file")"
+    _emit_nixos_report > "$out_file"
+    echo "Saved NixOS firewall report: ${out_file}" >&2
+  fi
+
+  unset host_sudo_pw
+}
+
+_unifi_get() {
+  local url="$1"
+  local key="$2"
+  local body
+  if body="$(curl -skf "$url" -H "X-API-KEY: ${key}" -H "Accept: application/json" | jq -c '.' 2>/dev/null)" && [ -n "$body" ]; then
+    printf '%s' "$body"
+  else
+    printf '{}'
+  fi
+}
+
+cmd_ucg() {
+  local ucg_ip="${UCG_IP:-}"
+  local out_file=""
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --ip)
+        [ $# -ge 2 ] || { echo "Error: --ip requires an address" >&2; exit 1; }
+        ucg_ip="$2"
+        shift 2
+        ;;
+      -o|--output)
+        [ $# -ge 2 ] || { echo "Error: $1 requires a file path" >&2; exit 1; }
+        out_file="$2"
+        shift 2
+        ;;
+      -h|--help)
+        show_help
+        exit 0
+        ;;
+      *)
+        echo "Unknown option for ucg: $1" >&2
+        exit 1
+        ;;
+    esac
+  done
+
+  if [ -z "$ucg_ip" ]; then
+    ucg_ip="$(get_system_attr m1s gateway)"
+  fi
+  if [ -z "$ucg_ip" ]; then
+    echo "Error: Could not resolve UCG IP (pass --ip <ip> or set UCG_IP)." >&2
+    exit 1
+  fi
+
+  local api_key="${UNIFI_API_KEY:-}"
+  if [ -z "$api_key" ]; then
+    read -rsp "UniFi API Key (${ucg_ip}): " api_key </dev/tty
+    echo "" >/dev/tty
+  fi
+  if [ -z "$api_key" ]; then
+    echo "Error: UniFi API Key is empty." >&2
+    exit 1
+  fi
+
+  if [ -z "$out_file" ]; then
+    ensure_out_dir
+    out_file="${OUT_DIR}/unifi-firewall-report-$(timestamp).json"
+  else
+    mkdir -p "$(dirname "$out_file")"
+  fi
+
+  local base="https://${ucg_ip}/proxy/network/integration/v1"
+  local site_id
+  site_id="$(curl -skf "${base}/sites" -H "X-API-KEY: ${api_key}" -H "Accept: application/json" | jq -r '.data[0].id // empty')"
+
+  if [ -z "$site_id" ]; then
+    echo "Error: Failed to query UniFi site ID from ${base}/sites (check IP/API key)." >&2
+    exit 1
+  fi
+
+  jq -n \
+    --arg generatedAt "$(date -Iseconds)" \
+    --arg siteId "$site_id" \
+    --argjson networks "$(_unifi_get "${base}/sites/${site_id}/networks?limit=200" "$api_key")" \
+    --argjson zones "$(_unifi_get "${base}/sites/${site_id}/firewall/zones?limit=200" "$api_key")" \
+    --argjson policies "$(_unifi_get "${base}/sites/${site_id}/firewall/policies?limit=200" "$api_key")" \
+    --argjson dnsPolicies "$(_unifi_get "${base}/sites/${site_id}/dns/policies?limit=200" "$api_key")" \
+    --argjson trafficLists "$(_unifi_get "${base}/sites/${site_id}/traffic-matching-lists?limit=200" "$api_key")" \
+    --argjson aclRules "$(_unifi_get "${base}/sites/${site_id}/acl-rules?limit=200" "$api_key")" \
+    '{
+      generatedAt: $generatedAt,
+      siteId: $siteId,
+      networks: $networks,
+      firewallZones: $zones,
+      firewallPolicies: $policies,
+      dnsPolicies: $dnsPolicies,
+      trafficMatchingLists: $trafficLists,
+      aclRules: $aclRules
+    }' > "$out_file"
+
+  unset api_key
+  echo "Saved UniFi firewall report: ${out_file}" >&2
+}
+
+cmd_declared() {
+  local out_file=""
+  local hosts=()
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -o|--output)
+        [ $# -ge 2 ] || { echo "Error: $1 requires a file path" >&2; exit 1; }
+        out_file="$2"
+        shift 2
+        ;;
+      -h|--help)
+        show_help
+        exit 0
+        ;;
+      -*)
+        echo "Unknown option for declared: $1" >&2
+        exit 1
+        ;;
+      *)
+        hosts+=("$(normalize_host "$1")")
+        shift
+        ;;
+    esac
+  done
+
+  if [ ${#hosts[@]} -eq 0 ]; then
+    mapfile -t hosts < <(nix eval --json "${FLAKE_DIR}#nixosConfigurations" --apply 'builtins.attrNames' | jq -r '.[]')
+  fi
+
+  _emit_declared() {
+    local host
+    for host in "${hosts[@]}"; do
+      echo "=== ${host} (declared) ==="
+      nix eval --json "${FLAKE_DIR}#nixosConfigurations.${host}.config" \
+        --apply 'c: {
+          nftables = {
+            enable = c.networking.nftables.enable;
+            tables = builtins.mapAttrs (_: t: { inherit (t) family content; }) c.networking.nftables.tables;
+          };
+          firewall = {
+            inherit (c.networking.firewall) enable backend filterForward allowedTCPPorts allowedUDPPorts trustedInterfaces extraInputRules;
+            interfaces = builtins.mapAttrs (_: i: {
+              inherit (i) allowedTCPPorts allowedUDPPorts allowedTCPPortRanges allowedUDPPortRanges;
+            }) c.networking.firewall.interfaces;
+          };
+          services = {
+            opensshOpenFirewall = c.services.openssh.openFirewall;
+            avahiEnable = c.services.avahi.enable;
+            avahiOpenFirewall = c.services.avahi.openFirewall;
+            crowdsecBouncerEnable = c.services.crowdsec-firewall-bouncer.enable;
+          };
+        }' | jq .
+      echo ""
+    done
+  }
+
+  if [ -n "$out_file" ]; then
+    mkdir -p "$(dirname "$out_file")"
+    _emit_declared > "$out_file"
+    echo "Saved declared firewall summary: ${out_file}" >&2
+  else
+    _emit_declared
+  fi
+}
+
+cmd_scan() {
+  local host="vps"
+  local target_v4=""
+  local target_v6=""
+  local do_ipv6=true
+  local do_udp=false
+  local out_file=""
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --ip)
+        [ $# -ge 2 ] || { echo "Error: --ip requires an IPv4 address" >&2; exit 1; }
+        target_v4="$2"
+        shift 2
+        ;;
+      --ipv6)
+        [ $# -ge 2 ] || { echo "Error: --ipv6 requires an IPv6 address" >&2; exit 1; }
+        target_v6="$2"
+        shift 2
+        ;;
+      --no-ipv6)
+        do_ipv6=false
+        shift
+        ;;
+      --udp)
+        do_udp=true
+        shift
+        ;;
+      -o|--output)
+        [ $# -ge 2 ] || { echo "Error: $1 requires a file path" >&2; exit 1; }
+        out_file="$2"
+        shift 2
+        ;;
+      -h|--help)
+        show_help
+        exit 0
+        ;;
+      -*)
+        echo "Unknown option for scan: $1" >&2
+        exit 1
+        ;;
+      *)
+        host="$(normalize_host "$1")"
+        shift
+        ;;
+    esac
+  done
+
+  if [ -z "$target_v4" ]; then
+    target_v4="$(get_system_attr "$host" hostIP)"
+  fi
+  if [ "$do_ipv6" = true ] && [ -z "$target_v6" ]; then
+    target_v6="$(get_system_attr "$host" hostIPv6)"
+  fi
+
+  if [ -z "$target_v4" ] && [ -z "$target_v6" ]; then
+    echo "Error: Could not resolve public IP for '${host}' (pass --ip <ipv4>)." >&2
+    exit 1
+  fi
+
+  local sensitive_tcp="22,53,80,443,1883,2222,3478,5353,8080,8443,9100"
+  local key_udp="53,3478,5353,41641"
+
+  _run_scans() {
+    echo "=== External nmap Scan: ${host} ($(date -Iseconds)) ==="
+    if [ -n "$target_v4" ]; then
+      echo ""
+      echo "--- IPv4 TCP sensitive ports (${target_v4}) ---"
+      run_nmap -Pn -sT --reason -p "$sensitive_tcp" "$target_v4"
+      echo ""
+      echo "--- IPv4 TCP top 1000 open ports (${target_v4}) ---"
+      run_nmap -Pn -sT --reason --top-ports 1000 --open "$target_v4"
+
+      if [ "$do_udp" = true ]; then
+        echo ""
+        echo "--- IPv4 UDP (${target_v4}, requires local sudo) ---"
+        run_sudo_nmap -Pn -sU --reason -p "$key_udp" "$target_v4"
+      fi
+    fi
+
+    if [ "$do_ipv6" = true ] && [ -n "$target_v6" ]; then
+      echo ""
+      echo "--- IPv6 TCP sensitive ports (${target_v6}) ---"
+      run_nmap -6 -Pn -sT --reason -p "$sensitive_tcp" "$target_v6" || echo "(IPv6 scan skipped/unreachable from this client)"
+      echo ""
+      echo "--- IPv6 TCP top 1000 open ports (${target_v6}) ---"
+      run_nmap -6 -Pn -sT --reason --top-ports 1000 --open "$target_v6" || echo "(IPv6 top-ports scan skipped/unreachable from this client)"
+
+      if [ "$do_udp" = true ]; then
+        echo ""
+        echo "--- IPv6 UDP (${target_v6}, requires local sudo) ---"
+        run_sudo_nmap -6 -Pn -sU --reason -p "$key_udp" "$target_v6" || echo "(IPv6 UDP scan skipped/unreachable from this client)"
+      fi
+    fi
+  }
+
+  if [ -n "$out_file" ]; then
+    mkdir -p "$(dirname "$out_file")"
+    _run_scans | tee "$out_file"
+    echo "Saved scan output: ${out_file}" >&2
+  else
+    _run_scans
+  fi
+}
+
+cmd_vps_live() {
+  local host="vps"
+  if [ $# -gt 0 ]; then
+    case "$1" in
+      -h|--help)
+        show_help
+        exit 0
+        ;;
+      *)
+        host="$(normalize_host "$1")"
+        ;;
+    esac
+  fi
+
+  local addr
+  addr="$(resolve_host_ip "$host")"
+  if [ -z "$addr" ]; then
+    echo "Error: Could not resolve address for '${host}'." >&2
+    exit 1
+  fi
+
+  local live_payload
+  live_payload="$(base64 -w0 <<'EOF'
+echo "=== inet nixos-fw ==="
+nft list table inet nixos-fw
+echo ""
+echo "=== ip edge-nat ==="
+nft list table ip edge-nat 2>/dev/null || echo "(no edge-nat table)"
+echo ""
+echo "=== CrowdSec nftables (terse) ==="
+nft -t list table ip crowdsec 2>/dev/null || echo "(no ip crowdsec table)"
+nft -t list table ip6 crowdsec6 2>/dev/null || echo "(no ip6 crowdsec6 table)"
+echo ""
+echo "=== crowdsec-firewall-bouncer.service ==="
+systemctl status crowdsec-firewall-bouncer.service --no-pager -n 15 || true
+echo ""
+echo "=== Recent Refused Connections (last 30) ==="
+journalctl -k --grep="refused connection:" -n 30 --no-pager || true
+EOF
+)"
+
+  ssh -t -o ConnectTimeout=5 "${ADMIN_USER}@${addr}" "sudo sh -c 'echo ${live_payload} | base64 -d | sh'"
+}
+
+cmd_all() {
+  ensure_out_dir
+  local ts
+  ts="$(timestamp)"
+
+  cmd_ucg -o "${OUT_DIR}/unifi-firewall-report-${ts}.json"
+  cmd_nixos -o "${OUT_DIR}/nixos-firewall-report-${ts}.txt"
+  cmd_declared -o "${OUT_DIR}/nixos-firewall-declared-${ts}.txt"
+}
+
+if [ $# -lt 1 ] || [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
+  show_help
+  exit 0
+fi
+
+SUBCMD="$1"
+shift
+
+case "$SUBCMD" in
+  nixos)
+    cmd_nixos "$@"
+    ;;
+  ucg)
+    cmd_ucg "$@"
+    ;;
+  declared)
+    cmd_declared "$@"
+    ;;
+  scan)
+    cmd_scan "$@"
+    ;;
+  vps-live)
+    cmd_vps_live "$@"
+    ;;
+  all)
+    cmd_all "$@"
+    ;;
+  *)
+    echo "Unknown command: ${SUBCMD}" >&2
+    echo "Run 'audit-firewall --help' for usage." >&2
+    exit 1
+    ;;
+esac

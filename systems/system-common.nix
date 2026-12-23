@@ -42,7 +42,11 @@ with lib; {
       };
     };
 
-    resolved.settings.Resolve.MulticastDNS = mkDefault "no";
+    resolved.settings.Resolve = {
+      MulticastDNS = mkDefault "no";
+      # Disable LLMNR to remove unnecessary 0.0.0.0:5355 / [::]:5355 TCP+UDP listeners
+      LLMNR = mkDefault "no";
+    };
 
     openssh = {
       enable = mkDefault true;

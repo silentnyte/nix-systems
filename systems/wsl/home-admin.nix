@@ -1,4 +1,5 @@
 {
+  config,
   pkgs,
   lib,
   inputs,
@@ -6,7 +7,9 @@
   systemsConfig,
   unstable,
   ...
-}: {
+}: let
+  hfTokenPath = config.sops.secrets."llama-cpp/hf_token".path;
+in {
   imports = [
     ../../home/home-admin.nix # Import base admin config
   ];
@@ -30,6 +33,19 @@
     SOPS_AGE_KEY_FILE = "${systemInfo.persistStorageDir}/nix-platform/nix-private/secrets/keys.txt";
   };
 
+  # Load HF_TOKEN from sops-nix at shell init so the secret never enters /nix/store
+  programs.fish.shellInit = ''
+    if test -r ${hfTokenPath}
+      set -gx HF_TOKEN (string trim < ${hfTokenPath})
+    end
+  '';
+
+  programs.bash.initExtra = ''
+    if [ -r "${hfTokenPath}" ]; then
+      export HF_TOKEN="$(tr -d '\r\n' < "${hfTokenPath}")"
+    fi
+  '';
+
   # Automatically ensure git hooks and central configurations are installed
   home.activation.installGitHooks = lib.hm.dag.entryAfter ["writeBoundary"] ''
     $DRY_RUN_CMD ${systemInfo.persistStorageDir}/nix-platform/nix-system-config/scripts/install-git-hooks
@@ -45,14 +61,9 @@
         hostname = systemsConfig.m1s.tsIP;
         user = "admin";
       };
-      nixos-pveVM = {
-        host = "nixos-pveVM";
-        hostname = systemsConfig.nixos-pveVM.tsIP;
-        user = "admin";
-      };
-      pve = {
-        host = "pve";
-        hostname = systemsConfig.nixos-pveVM.tsIP;
+      nixvm = {
+        host = "nixvm";
+        hostname = systemsConfig.nixvm.tsIP;
         user = "admin";
       };
       vps = {
@@ -67,14 +78,9 @@
         hostname = systemsConfig.m1s.tsIP;
         user = "vops";
       };
-      nixos-pveVM-vops = {
-        host = "nixos-pveVM-vops";
-        hostname = systemsConfig.nixos-pveVM.tsIP;
-        user = "vops";
-      };
-      pve-vops = {
-        host = "pve-vops";
-        hostname = systemsConfig.nixos-pveVM.tsIP;
+      nixvm-vops = {
+        host = "nixvm-vops";
+        hostname = systemsConfig.nixvm.tsIP;
         user = "vops";
       };
       vps-vops = {
@@ -93,22 +99,22 @@
 
     # Remote deployments (tsIP -> .local -> hostIP via nh-remote)
     nh-m1s = "nh-remote m1s";
-    nh-pve = "nh-remote pve";
+    nh-nixvm = "nh-remote nixvm";
     nh-vps = "nh-remote vps";
 
     # System maintenance (clean journal & reboot via SSH config tsIP aliases)
     flush-m1s = "ssh m1s \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
-    flush-pve = "ssh pve \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
+    flush-nixvm = "ssh nixvm \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
     flush-vps = "ssh vps \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
 
     # User systemd service units (vops via SSH config tsIP aliases)
     svc-m1s = "ssh m1s \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
-    svc-pve = "ssh pve \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
+    svc-nixvm = "ssh nixvm \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
     svc-vps = "ssh -t vps \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";
 
     # Podman container status via SSH
     pods-m1s = "pod-ps m1s";
-    pods-pve = "pod-ps pve";
+    pods-nixvm = "pod-ps nixvm";
     pods-vps = "pod-ps vps";
 
     # Flake update & check

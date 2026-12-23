@@ -15,7 +15,7 @@
 
   # VirtioFS share for persistStorageDir
   fileSystems."${systemInfo.persistStorageDir}" = {
-    device = "nixos-pveVM-persist_storage";
+    device = "nixvm-persist_storage";
     fsType = "virtiofs";
     options = ["defaults" "nofail" "_netdev" "rw"];
     neededForBoot = true;
@@ -23,6 +23,20 @@
 
   # QEMU Guest Agent enables fsfreeze snapshots from Proxmox VE
   services.qemuGuest.enable = true;
+
+  # Intel Alder Lake-UP3 Iris Xe iGPU passthrough for hardware-accelerated ML (OpenVINO) and media
+  hardware = {
+    # Provides i915 Alder Lake-P/UP3 DMC/GuC/HuC firmware (linux-firmware)
+    enableRedistributableFirmware = true;
+    graphics = {
+      enable = true;
+      extraPackages = with pkgs; [
+        intel-media-driver # VA-API (iHD) driver for Gen12+ Intel GPUs
+        vpl-gpu-rt # oneVPL runtime for QuickSync
+        intel-compute-runtime # OpenCL / Level Zero runtime for OpenVINO
+      ];
+    };
+  };
 
   # Memory overcommit required for Redis/Valkey (Paperless task queue) background saving
   boot.kernel.sysctl = {
@@ -52,6 +66,8 @@
 
     nsTailscale = {
       enable = true;
+      # Keep LAN Blocky authoritative on nixvm so Headscale Split DNS never routes cross-host server traffic onto tailscale0
+      acceptDns = false;
       # Tags (tag:server, tag:backup-target) are enforced server-side in Headscale; source-IP rules provide the hard host-level boundary
       peerRules = [
         {
@@ -66,6 +82,8 @@
         }
       ];
     };
+    # Required for Antigravity AI / VS Code server (enables nix-ld and auto-fix patching for .antigravity-ide-server)
+    nsVscodeServer.enable = true;
   };
 
   # Scope SSH and Avahi strictly per-interface so global rules do not bleed onto tailscale0
@@ -77,6 +95,17 @@
       Match Address ${systemsConfig.vps.tsIP}
         AllowUsers borg
     '';
+  };
+
+  # Fallback DNS so nixvm can resolve smtp.gmail.com to send email alerts if m1s/blocky is down
+  services.resolved = {
+    enable = true;
+    settings.Resolve.FallbackDNS = [
+      "9.9.9.9"
+      "149.112.112.112"
+      "2620:fe::fe"
+      "2620:fe::9"
+    ];
   };
 
   # Networking configuration
@@ -170,8 +199,11 @@
   ];
 
   # Base user attributes are generated from systems/system-users.nix via systems/users-module.nix.
-  # Only host-specific overrides are set here.
-  # users.users
+  # Append GPU device groups at mkDefault priority so they merge with vops's registry extraGroups.
+  users.users.vops.extraGroups = lib.mkDefault [
+    "render"
+    "video"
+  ];
 
   # Sops Templates for Container Environment Files (decrypted by root at system level)
   sops.templates = {

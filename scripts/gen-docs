@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-import os
-import sys
-import re
 import json
+import os
+import re
 import subprocess
+import sys
 
 repo_map = {
     "quadlet-stacks": {
@@ -182,12 +182,13 @@ def get_example_val(name, opt_type, default_val, item, parent_name=""):
     if "version" in name.lower():
         return '"x.y.z"'
         
-    if default_val not in ("None", "null", ""):
-        if (default_val.startswith('"') and default_val.endswith('"')) or \
-           (default_val.startswith("'") and default_val.endswith("'")) or \
-           default_val in ("true", "false") or \
-           default_val.isdigit():
-            return default_val
+    if default_val not in ("None", "null", "") and (
+        (default_val.startswith('"') and default_val.endswith('"'))
+        or (default_val.startswith("'") and default_val.endswith("'"))
+        or default_val in ("true", "false")
+        or default_val.isdigit()
+    ):
+        return default_val
             
     if opt_type in ('boolean', 'bool'):
         return "true"
@@ -705,7 +706,7 @@ def main():
             md += "## OIDC SSO Integration\n\n"
             md += f"This {term} has built-in support for single sign-on (SSO) authentication using Authelia OIDC.\n"
             md += f"Enable it in your host's configuration under `hmStacks.{item}.oidc.enable = true`.\n"
-            md += f"For options and group definitions, refer to the [ARCHITECTURE.md OIDC section](../../ARCHITECTURE.md#6-oidc-sso-integration).\n\n"
+            md += "For options and group definitions, refer to the [ARCHITECTURE.md OIDC section](../../ARCHITECTURE.md#6-oidc-sso-integration).\n\n"
             
         readme_path = os.path.join(item_path, "README.md")
         with open(readme_path, "w") as f:

@@ -18,7 +18,7 @@
 #
 # Examples:
 #   pull-logs m1s --since "10m"
-#   pull-logs nixos-pveVM -b
+#   pull-logs nixvm -b
 #   pull-logs vps
 #   pull-logs all --since "15m"
 #   pull-logs m1s -u traefik -f        # Stream live logs
@@ -65,7 +65,7 @@ Options:
   -f, --follow   Interactive real-time journalctl stream (writes to terminal)
 
 Hosts:
-  m1s, nixos-pveVM (or pve), vps, all
+  m1s, nixvm, vps, all
 
 Environment overrides:
   DEST_DIR       Output base directory (default: \$PLATFORM_DIR/_logs)
@@ -76,7 +76,7 @@ Examples:
   pull-logs m1s -u authelia-pod --boot             # Pull pod logs for current boot
   pull-logs m1s -u traefik -f                      # Live stream Traefik logs to terminal
   pull-logs m1s --since "10m"                      # Full dump of last 10m into _logs/m1s/
-  pull-logs nixos-pveVM -b                         # Full dump of current boot
+  pull-logs nixvm -b                               # Full dump of current boot
   pull-logs all --since "15m"                      # Full dump across all hosts
 EOF
 }
@@ -316,7 +316,7 @@ REMOTE_SCRIPT
 
 # Execute
 if [ "$TARGET" = "all" ]; then
-  for h in m1s nixos-pveVM vps; do
+  for h in m1s nixvm vps; do
     pull_host "$h"
     echo ""
   done

@@ -9,7 +9,7 @@
 # Examples:
 #   pod-ps
 #   pod-ps m1s
-#   pod-ps pve
+#   pod-ps nixvm
 #   pod-ps vps
 #
 # Underlying command executed:

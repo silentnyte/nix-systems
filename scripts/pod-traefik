@@ -9,7 +9,7 @@
 # Examples:
 #   pod-traefik
 #   pod-traefik m1s
-#   pod-traefik pve
+#   pod-traefik nixvm
 #   pod-traefik vps
 #
 # Underlying command executed:

@@ -1,8 +1,27 @@
 {
   systemInfo,
+  systemsConfig,
   config,
+  lib,
+  inputs,
+  outputs,
   ...
-}: {
+}:
+with lib; let
+  # Exclude edge-systems.nix FQDNs already published by edge-headscale.nix
+  edgeSystemsPath = "${inputs.nix-private}/edge-systems.nix";
+  edgeSplitDns =
+    if builtins.pathExists edgeSystemsPath
+    then concatLists (mapAttrsToList (_: s: s.splitDns or []) (import edgeSystemsPath {inherit systemInfo;}))
+    else [];
+
+  tailscaleSplitDns = myLib.getTailscaleSplitDNS {
+    inherit systemsConfig outputs systemInfo;
+    sourceHosts = ["m1s" "nixvm"];
+    edgeIngressServices = config.hmStacks.traefik.edgeIngress.services;
+    excludeHosts = edgeSplitDns;
+  };
+in {
   imports = [
     ./edge-ingress.nix
   ];
@@ -24,6 +43,7 @@
       authUrl = "https://auth.${systemInfo.domain}";
       lokiUrl = "https://loki.${systemInfo.domain}";
       prometheusUrl = "https://prometheus.${systemInfo.domain}";
+      # grafanaUrl = "https://grafana.${systemInfo.domain}";
     };
 
     alloy = {
@@ -64,6 +84,8 @@
     headscale = {
       enable = true;
       acl.enable = true;
+      # Split-horizon MagicDNS for internal-only m1s/nixvm services returning Tailscale IPs (no LAN subnet route required)
+      dns = tailscaleSplitDns;
       oidc = {
         enable = true;
         clientSecret = config.sops.secrets."headscale/oidc_client_secret".path;

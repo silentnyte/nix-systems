@@ -25,6 +25,10 @@
         "${systemInfo.persistStateDir}/home/vops/stacks/data"
       ]
       ++ dbHooks.paths;
+    # Re-downloadable ONNX models
+    exclude = [
+      "**/immich/model-cache"
+    ];
     encryption = {
       mode = "repokey-blake2";
       passCommand = "cat ${config.sops.secrets."borg-m1s/passphrase".path}";
@@ -58,9 +62,9 @@ in {
         '';
       };
     remote = let
-      remoteHost = systemsConfig.nixos-pveVM.hostIP;
-      # Pin nixos-pveVM's SSH host key to prevent TOFU MITM on remote Borg backups
-      knownHostsFile = pkgs.writeText "borg-known-hosts" "${remoteHost} ${systemsConfig.nixos-pveVM.sshPublicKey}\n";
+      remoteHost = systemsConfig.nixvm.hostIP;
+      # Pin nixvm's SSH host key to prevent TOFU MITM on remote Borg backups
+      knownHostsFile = pkgs.writeText "borg-known-hosts" "${remoteHost} ${systemsConfig.nixvm.sshPublicKey}\n";
     in
       base
       // {

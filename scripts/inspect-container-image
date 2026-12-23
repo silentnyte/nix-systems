@@ -23,10 +23,7 @@ set -euo pipefail
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
 CYAN='\033[0;36m'
-BOLD='\033[1m'
 NC='\033[0m' # No Color
 
 # Defaults
@@ -131,9 +128,9 @@ fi
 # Remote execution helper
 run_cmd() {
   if [ -n "$REMOTE_HOST" ]; then
-    ssh -q -o BatchMode=yes -o ConnectTimeout=5 "$REMOTE_HOST" "$@"
+    ssh -q -o BatchMode=yes -o ConnectTimeout=5 "$REMOTE_HOST" "$1"
   else
-    eval "$@"
+    bash -c "$1"
   fi
 }
 
@@ -235,7 +232,7 @@ generate_report() {
     fi
 
     # Extract metadata fields via python/jq or sed fallback
-    local cfg_user exposed_ports entrypoint cmd
+    local cfg_user exposed_ports entrypoint
     cfg_user=$(echo "$inspect_json" | grep -m1 '"User":' | sed -E 's/.*"User":[[:space:]]*"([^"]*)".*/\1/' || true)
     [ -z "$cfg_user" ] && cfg_user="root (0)"
 
@@ -243,9 +240,8 @@ generate_report() {
     exposed_ports=$(echo "$inspect_json" | grep -E '"[0-9]+/(tcp|udp)":' | sed -E 's/.*"([0-9]+\/(tcp|udp))":.*/\1/' | paste -sd ',' - || true)
     [ -z "$exposed_ports" ] && exposed_ports="none"
 
-    # Entrypoint & Cmd
+    # Entrypoint
     entrypoint=$(echo "$inspect_json" | grep -A 5 '"Entrypoint":' | grep -F -m1 '"[' | tr -d '[]"\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' || echo "none")
-    cmd=$(echo "$inspect_json" | grep -A 5 '"Cmd":' | grep -F -m1 '"[' | tr -d '[]"\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' || echo "none")
 
     # Dockerfile default HEALTHCHECK via engine inspect format
     local raw_hc_info

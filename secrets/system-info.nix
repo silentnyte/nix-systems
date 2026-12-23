@@ -36,7 +36,7 @@
         borgPublicKey = "";
       };
 
-    nixos-pveVM =
+    nixvm =
       defaultSystem
       // {
         system = "x86_64-linux";
@@ -44,7 +44,7 @@
         hostIPv6 = "fd00:0000:0001:1::12";
         containerSubnet = "10.0.12";
         wgIP = "10.0.100.12";
-        subdomain = "pvevm";
+        subdomain = "nixvm";
         borgPublicKey = "";
       };
 

@@ -9,12 +9,10 @@ set -euo pipefail
 # Only use ANSI colors when stderr is connected to a terminal
 if [ -t 2 ]; then
   RED='\033[0;31m'
-  GREEN='\033[0;32m'
   YELLOW='\033[0;33m'
   NC='\033[0m'
 else
   RED=''
-  GREEN=''
   YELLOW=''
   NC=''
 fi

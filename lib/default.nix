@@ -106,6 +106,56 @@ lib: pkgs: {
       ];
     };
 
+    # Generate Headscale split-horizon MagicDNS records (`extraRecords` + `splitNameservers`)
+    # for internal-only Traefik services across source hosts, returning each host's Tailscale IP.
+    # Excludes public edge-ingress FQDNs and any FQDNs already published by edge-headscale.nix.
+    getTailscaleSplitDNS = {
+      systemsConfig,
+      outputs,
+      systemInfo,
+      sourceHosts,
+      edgeIngressServices ? {},
+      excludeHosts ? [],
+    }: let
+      publicEdgeHosts =
+        edgeIngressServices
+        |> filterAttrs (_: s: (s.mode or "") == "public")
+        |> mapAttrsToList (name: s: "${s.subdomain or name}.${systemInfo.domain}");
+
+      excluded = unique (publicEdgeHosts ++ excludeHosts);
+
+      # Extract all Host(`...`) FQDNs from a Traefik router rule (handles single or multi-Host rules)
+      extractRuleHosts = rule:
+        builtins.split "Host\\(`([^`]+)`\\)" rule
+        |> filter builtins.isList
+        |> map head;
+
+      extractExtraRouterHosts = hostName: let
+        hmConfig = outputs.nixosConfigurations.${hostName}.config.home-manager.users.vops;
+        routers = hmConfig.hmStacks.traefik.extraDynamicConfig.http.routers or {};
+      in
+        concatLists (mapAttrsToList (_: r: extractRuleHosts (r.rule or "")) routers);
+
+      mkHostRecords = hostName: let
+        tsIP = systemsConfig.${hostName}.tsIP;
+        traefikHosts = filter (h: !hasPrefix "*" h) (attrNames (getTraefikHosts systemsConfig outputs hostName));
+        extraHosts = extractExtraRouterHosts hostName;
+        internalHosts = filter (h: !(elem h excluded)) (unique (traefikHosts ++ extraHosts));
+      in
+        map (fqdn: {
+          name = fqdn;
+          type = "A";
+          value = tsIP;
+        })
+        internalHosts;
+
+      extraRecords = concatMap mkHostRecords sourceHosts;
+      # Fallback resolver satisfies Headscale's non-empty split list; Tailscale answers from extraRecords first
+      splitNameservers = listToAttrs (map (r: nameValuePair r.name ["9.9.9.9"]) extraRecords);
+    in {
+      inherit extraRecords splitNameservers;
+    };
+
     # Retrieve all Authelia OIDC client configurations and custom settings from source hosts
     getRemoteAutheliaConfig = {
       outputs,
@@ -421,7 +471,10 @@ lib: pkgs: {
       systemInfo,
       defaultService ? "Job",
       defaultTag ? "job",
-      topic ? "alerts",
+      failurePriority ? 4,
+      successPriority ? 2,
+      failureTopic ? "alerts-high",
+      successTopic ? "alerts-low",
       extraResolveScript ? "",
     }:
       pkgs.writeShellScript "job-notify" ''
@@ -429,7 +482,7 @@ lib: pkgs: {
         STATUS="''${2:-0}"
         TAG="''${3:-${defaultTag}}"
         SERVICE="''${4:-${defaultService}}"
-        TOPIC="''${5:-${topic}}"
+        TOPIC="''${5:-}"
         START="''${START_TIME:-}"
         DUR=""
         if [ -n "$START" ]; then
@@ -450,21 +503,23 @@ lib: pkgs: {
         fi
 
         if [ "$STATUS" -eq 0 ]; then
+          TARGET_TOPIC="''${TOPIC:-${successTopic}}"
           ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 10 --retry 2 -fsS \
             "''${RESOLVE_FLAGS[@]}" \
             "''${AUTH_HEADER[@]}" \
-            -H "Title: $SERVICE Success: $JOB on ${config.networking.hostName}" \
-            -H "Tags: white_check_mark,$TAG" -H "Priority: default" \
+            -H "Title: $SERVICE/$JOB (${config.networking.hostName}): Job Succeeded" \
+            -H "Tags: white_check_mark,$TAG" -H "Priority: ${toString successPriority}" \
             -d "$SERVICE job '$JOB' on ${config.networking.hostName} completed successfully$DUR." \
-            "https://ntfy.${systemInfo.domain}/$TOPIC" || true
+            "https://ntfy.${systemInfo.domain}/$TARGET_TOPIC" || true
         else
+          TARGET_TOPIC="''${TOPIC:-${failureTopic}}"
           ${pkgs.curl}/bin/curl --connect-timeout 5 --max-time 10 --retry 2 -fsS \
             "''${RESOLVE_FLAGS[@]}" \
             "''${AUTH_HEADER[@]}" \
-            -H "Title: $SERVICE Failure: $JOB on ${config.networking.hostName}" \
-            -H "Tags: warning,$TAG" -H "Priority: high" \
-            -d "$SERVICE job '$JOB' on ${config.networking.hostName} failed with exit code $STATUS after$DUR." \
-            "https://ntfy.${systemInfo.domain}/$TOPIC" || true
+            -H "Title: $SERVICE/$JOB (${config.networking.hostName}): Job Failed (exit $STATUS)" \
+            -H "Tags: warning,$TAG" -H "Priority: ${toString failurePriority}" \
+            -d "$SERVICE job '$JOB' on ${config.networking.hostName} failed with exit code $STATUS$DUR." \
+            "https://ntfy.${systemInfo.domain}/$TARGET_TOPIC" || true
         fi
       '';
   };

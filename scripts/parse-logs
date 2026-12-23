@@ -8,16 +8,17 @@ and standard server logs with intelligent deduplication, fingerprinting, and fil
 from __future__ import annotations
 
 import argparse
-from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass
+import contextlib
 import datetime
 import json
 import os
-from pathlib import Path
 import re
 import sys
-from typing import Any, Dict, Generator, Iterable, List, Optional, Set, Tuple
-
+from collections import Counter, defaultdict
+from collections.abc import Generator, Iterable
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
 
 # ANSI Colors
 COLOR_RESET = "\033[0m"
@@ -113,16 +114,16 @@ PODMAN_LIFECYCLE_NOISE = re.compile(
 @dataclass
 class LogEntry:
     timestamp_raw: str
-    timestamp_dt: Optional[datetime.datetime]
+    timestamp_dt: datetime.datetime | None
     host: str
     service: str
-    pid: Optional[str]
+    pid: str | None
     level: str
     message: str
     raw_line: str
     file_path: str
     line_number: int
-    context: List[str]
+    context: list[str]
 
 
 @dataclass
@@ -137,20 +138,20 @@ class GroupedIssue:
     sample_message: str
     sample_file: str
     sample_line_num: int
-    context: List[str]
+    context: list[str]
 
 
 class LogParser:
     def __init__(
         self,
         min_level: str = "WARNING",
-        only_level: Optional[str] = None,
-        host_filter: Optional[str] = None,
-        service_filter: Optional[str] = None,
-        since_dt: Optional[datetime.datetime] = None,
-        until_dt: Optional[datetime.datetime] = None,
-        pattern_re: Optional[re.Pattern] = None,
-        exclude_re: Optional[re.Pattern] = None,
+        only_level: str | None = None,
+        host_filter: str | None = None,
+        service_filter: str | None = None,
+        since_dt: datetime.datetime | None = None,
+        until_dt: datetime.datetime | None = None,
+        pattern_re: re.Pattern | None = None,
+        exclude_re: re.Pattern | None = None,
         source_mode: str = "services",  # 'services', 'all', 'both'
         context_lines: int = 0,
         enable_colors: bool = True,
@@ -170,21 +171,21 @@ class LogParser:
         self.context_lines = context_lines
         self.enable_colors = enable_colors
         self.current_year = datetime.datetime.now().year
-        self.min_ts: Optional[datetime.datetime] = None
-        self.max_ts: Optional[datetime.datetime] = None
+        self.min_ts: datetime.datetime | None = None
+        self.max_ts: datetime.datetime | None = None
         self.min_ts_raw: str = ""
         self.max_ts_raw: str = ""
-        self.scanned_services: Set[Tuple[str, str]] = set()
+        self.scanned_services: set[tuple[str, str]] = set()
 
-    def parse_systemd_timestamp(self, ts_str: str) -> Optional[datetime.datetime]:
+    def parse_systemd_timestamp(self, ts_str: str) -> datetime.datetime | None:
         """Parses 'Nov 01 11:58:56' style timestamps."""
         try:
             dt = datetime.datetime.strptime(f"{self.current_year} {ts_str}", "%Y %b %d %H:%M:%S")
             return dt
-        except Exception:
+        except ValueError:
             return None
 
-    def parse_iso_timestamp(self, ts_str: str) -> Optional[datetime.datetime]:
+    def parse_iso_timestamp(self, ts_str: str) -> datetime.datetime | None:
         """Parses ISO-8601 style timestamps and normalizes to local naive datetime."""
         clean = ts_str.strip()
         clean = re.sub(r"\s+[A-Z]{3,4}$", "", clean)
@@ -194,14 +195,14 @@ class LogParser:
             if dt.tzinfo is not None:
                 dt = dt.astimezone().replace(tzinfo=None)
             return dt
-        except Exception:
+        except ValueError:
             try:
                 base = clean[:19]
                 return datetime.datetime.strptime(base, "%Y-%m-%dT%H:%M:%S")
-            except Exception:
+            except ValueError:
                 return None
 
-    def extract_level_and_message(self, text: str) -> Tuple[str, str]:
+    def extract_level_and_message(self, text: str) -> tuple[str, str]:
         """Extracts log level and clean message from log content."""
         clean_text = text.strip()
 
@@ -210,7 +211,7 @@ class LogParser:
         json_end = clean_text.rfind("}")
         if json_start != -1 and json_end != -1 and json_end > json_start:
             candidate = clean_text[json_start : json_end + 1]
-            try:
+            with contextlib.suppress(json.JSONDecodeError, TypeError, ValueError):
                 obj = json.loads(candidate)
                 if isinstance(obj, dict):
                     raw_lvl = obj.get("level") or obj.get("lvl") or obj.get("severity") or ""
@@ -226,8 +227,6 @@ class LogParser:
                         msg = f"{msg} (error: {err_field})"
                     if level:
                         return level, str(msg)
-            except Exception:
-                pass
 
         # Check for Logfmt
         logfmt_match = LOGFMT_LEVEL_RE.search(clean_text)
@@ -263,7 +262,7 @@ class LogParser:
             return "ERROR", clean_text
 
         # Check for Node / Python / standard format prefixes
-        if clean_text.startswith("Error:") or clean_text.startswith("FATAL:"):
+        if clean_text.startswith(("Error:", "FATAL:")):
             return "ERROR" if clean_text.startswith("Error:") else "FATAL", clean_text
         if clean_text.startswith("Warning:") or "warning:" in clean_text.lower():
             return "WARNING", clean_text
@@ -319,10 +318,9 @@ class LogParser:
             # Only _host.log
             if name != "_host.log":
                 return False
-        elif self.source_mode == "all":
+        elif self.source_mode == "all" and name != "_all.log":
             # Only include _all.log
-            if name != "_all.log":
-                return False
+            return False
 
         return True
 
@@ -342,17 +340,17 @@ class LogParser:
         ):
             self.scanned_services.add((default_host, default_service))
 
-        context_buffer: List[str] = []
+        context_buffer: list[str] = []
 
         try:
             with open(file_path, "r", encoding="utf-8", errors="replace") as f:
                 yield from self._stream_lines(f, default_host, default_service, str(file_path), context_buffer)
-        except Exception as e:
+        except OSError as e:
             sys.stderr.write(f"Warning: could not read {file_path}: {e}\n")
 
     def parse_stream(self, stream, file_label: str = "<stdin>") -> Generator[LogEntry, None, None]:
         """Parses lines from an open stream (e.g. sys.stdin)."""
-        context_buffer: List[str] = []
+        context_buffer: list[str] = []
         yield from self._stream_lines(stream, "stdin", "stream", file_label, context_buffer)
 
     def _stream_lines(
@@ -361,7 +359,7 @@ class LogParser:
         default_host: str,
         default_service: str,
         file_path_str: str,
-        context_buffer: List[str],
+        context_buffer: list[str],
     ) -> Generator[LogEntry, None, None]:
         for line_idx, line in enumerate(stream, start=1):
             raw_line = line.rstrip("\r\n")
@@ -380,7 +378,7 @@ class LogParser:
                 continue
 
             timestamp_raw = ""
-            timestamp_dt: Optional[datetime.datetime] = None
+            timestamp_dt: datetime.datetime | None = None
             host = default_host
             service = default_service
             pid = None
@@ -469,9 +467,9 @@ class LogParser:
                         yield from self.parse_file(fp)
 
 
-def group_and_deduplicate(parser: LogParser, entries: Iterable[LogEntry]) -> List[GroupedIssue]:
+def group_and_deduplicate(parser: LogParser, entries: Iterable[LogEntry]) -> list[GroupedIssue]:
     """Aggregates log entries into unique grouped issues with counts and time ranges."""
-    groups: Dict[Tuple[str, str, str, str], Dict[str, Any]] = defaultdict(lambda: {
+    groups: dict[tuple[str, str, str, str], dict[str, Any]] = defaultdict(lambda: {
         "count": 0,
         "first_seen": None,
         "last_seen": None,
@@ -489,7 +487,7 @@ def group_and_deduplicate(parser: LogParser, entries: Iterable[LogEntry]) -> Lis
             g["sample_entry"] = entry
         g["last_seen"] = ts
 
-    result: List[GroupedIssue] = []
+    result: list[GroupedIssue] = []
     for (host, service, level, fp), data in groups.items():
         sample: LogEntry = data["sample_entry"]
         result.append(
@@ -537,13 +535,13 @@ def format_level_badge(level: str, enable_colors: bool = True) -> str:
 
 
 def print_summary(
-    issues: List[GroupedIssue],
+    issues: list[GroupedIssue],
     total_scanned_files: int,
     enable_colors: bool,
     limit: int = 50,
     detailed: bool = False,
-    time_range: Optional[Tuple[str, str]] = None,
-    clean_services: Optional[List[str]] = None,
+    time_range: tuple[str, str] | None = None,
+    clean_services: list[str] | None = None,
 ) -> None:
     total_events = sum(x.count for x in issues)
     level_counts = Counter(x.level for x in issues)
@@ -615,7 +613,7 @@ def print_summary(
         print(f"{c_gray}... and {len(issues) - limit} more issues. Use -n 0 to see all.{c_reset}\n")
 
 
-def print_table(issues: List[GroupedIssue], enable_colors: bool, limit: int = 50) -> None:
+def print_table(issues: list[GroupedIssue], enable_colors: bool, limit: int = 50) -> None:
     c_bold = COLOR_BOLD if enable_colors else ""
     c_reset = COLOR_RESET if enable_colors else ""
     c_gray = COLOR_GRAY if enable_colors else ""
@@ -636,7 +634,7 @@ def print_table(issues: List[GroupedIssue], enable_colors: bool, limit: int = 50
     print()
 
 
-def print_markdown(issues: List[GroupedIssue], total_scanned_files: int, limit: int = 50) -> None:
+def print_markdown(issues: list[GroupedIssue], total_scanned_files: int, limit: int = 50) -> None:
     total_events = sum(x.count for x in issues)
     level_counts = Counter(x.level for x in issues)
     host_counts = Counter(x.host for x in issues)
@@ -645,8 +643,8 @@ def print_markdown(issues: List[GroupedIssue], total_scanned_files: int, limit: 
     print(f"- **Total Unique Issues**: {len(issues)}")
     print(f"- **Total Events**: {total_events}")
     print(f"- **Files Scanned**: {total_scanned_files}")
-    print(f"- **Breakdown by Level**: " + ", ".join(f"{k}: {v}" for k, v in level_counts.items()))
-    print(f"- **Breakdown by Host**: " + ", ".join(f"{k}: {v}" for k, v in host_counts.items()))
+    print("- **Breakdown by Level**: " + ", ".join(f"{k}: {v}" for k, v in level_counts.items()))
+    print("- **Breakdown by Host**: " + ", ".join(f"{k}: {v}" for k, v in host_counts.items()))
     print()
 
     if not issues:
@@ -667,14 +665,14 @@ def print_markdown(issues: List[GroupedIssue], total_scanned_files: int, limit: 
     print()
 
 
-def print_json(issues: List[GroupedIssue]) -> None:
+def print_json(issues: list[GroupedIssue]) -> None:
     data = [asdict(x) for x in issues]
     print(json.dumps(data, indent=2))
 
 
 # --- CLI Setup ---
 
-def parse_relative_time(time_str: str) -> Optional[datetime.datetime]:
+def parse_relative_time(time_str: str) -> datetime.datetime | None:
     """Parses relative time strings like '10m', '1h', '2d' or ISO strings."""
     now = datetime.datetime.now()
     m = re.match(r"^(\d+)([smhd])$", time_str.strip().lower())
@@ -690,14 +688,10 @@ def parse_relative_time(time_str: str) -> Optional[datetime.datetime]:
         elif unit == "d":
             return now - datetime.timedelta(days=val)
 
-    try:
+    with contextlib.suppress(ValueError):
         return datetime.datetime.fromisoformat(time_str)
-    except Exception:
-        pass
-    try:
+    with contextlib.suppress(ValueError):
         return datetime.datetime.strptime(time_str, "%Y-%m-%d %H:%M:%S")
-    except Exception:
-        pass
 
     return None
 
@@ -874,22 +868,18 @@ Examples (Fish shell):
         )
 
     # Capture output if redirected or writing to file
-    original_stdout = sys.stdout
-    out_file = None
-    if args.output:
-        out_file = open(args.output, "w", encoding="utf-8")
-        sys.stdout = out_file
-        enable_colors = False
+    with contextlib.ExitStack() as stack:
+        if args.output:
+            out_file = stack.enter_context(open(args.output, "w", encoding="utf-8"))
+            stack.enter_context(contextlib.redirect_stdout(out_file))
+            enable_colors = False
 
-    try:
         entries = log_parser.scan_path(target_path)
 
         if args.no_dedup:
-            count = 0
-            for entry in entries:
+            for count, entry in enumerate(entries, 1):
                 badge = format_level_badge(entry.level, enable_colors)
                 print(f"{entry.timestamp_raw} {badge} {entry.host} {entry.service}: {entry.message}")
-                count += 1
                 if args.limit > 0 and count >= args.limit:
                     print(f"... limit of {args.limit} reached.")
                     break
@@ -937,11 +927,6 @@ Examples (Fish shell):
                 time_range=time_range,
                 clean_services=clean_services,
             )
-
-    finally:
-        if out_file:
-            sys.stdout = original_stdout
-            out_file.close()
 
     return 0
 

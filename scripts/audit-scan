@@ -6,6 +6,7 @@ import glob
 import json
 import os
 import re
+from pathlib import Path
 
 STD_OPTS = {"enable", "settings", "adminUser", "grafanaDashboards", "openobserveDashboards"}
 REPOS = [
@@ -70,7 +71,7 @@ def scan_inventory(root: str, host_files: list[str]) -> None:
     print("=== FLAKE LOCKS ===")
     for lf in sorted(glob.glob(f"{root}/*/flake.lock")):
         repo = os.path.basename(os.path.dirname(lf))
-        nodes = json.load(open(lf)).get("nodes", {})
+        nodes = json.loads(Path(lf).read_text()).get("nodes", {})
         revs = {
             k: nodes[k]["locked"].get("rev", "?")[:10]
             for k in ("nixpkgs", "home-manager", "quadlet-nix", "sops-nix", "disko")
@@ -79,7 +80,7 @@ def scan_inventory(root: str, host_files: list[str]) -> None:
         print(f"{repo}: {revs}")
 
     print("=== CONSUMER COUNTS (BLOCK-AWARE) ===")
-    host_texts = [strip_comments(open(hf).read()) for hf in host_files]
+    host_texts = [strip_comments(Path(hf).read_text()) for hf in host_files]
     for ns_prefix, rel_base in REPOS:
         dirs = glob.glob(f"{root}/{rel_base}/*/default.nix")
         names = sorted(os.path.basename(os.path.dirname(p)) for p in dirs if "template" not in p.lower())
@@ -100,7 +101,7 @@ def scan_inventory(root: str, host_files: list[str]) -> None:
         for f in sorted(glob.glob(f"{root}/{rel_base}/**/*.nix", recursive=True)):
             if "template" in f.lower():
                 continue
-            txt = open(f).read()
+            txt = Path(f).read_text()
             flags += len(re.findall(r"\b(readOnly|visible|internal)\s*=", txt))
             for m in re.finditer(r"\b([A-Za-z0-9_]+File)\s*=\s*mkOption\b", txt):
                 rel = f"{os.path.relpath(f, root)}:{m.group(1)}"
@@ -123,7 +124,7 @@ def scan_links(root: str) -> None:
     )
     broken = []
     for md in md_files:
-        txt = re.sub(r"```.*?```", "", open(md).read(), flags=re.S)
+        txt = re.sub(r"```.*?```", "", Path(md).read_text(), flags=re.DOTALL)
         for m in re.finditer(r"\[[^\]]+\]\(([^)#\s]+)(?:#[^)]*)?\)", txt):
             tgt = m.group(1)
             if re.match(r"^[a-z]+:", tgt):
@@ -136,9 +137,9 @@ def scan_links(root: str) -> None:
 
 def scan_options(root: str, consumer_files: list[str]) -> None:
     print("=== PER-OPTION USAGE & BLOAT ===")
-    consumer_txt = "\n".join(strip_comments(open(f).read()) for f in consumer_files)
+    consumer_txt = "\n".join(strip_comments(Path(f).read_text()) for f in consumer_files)
     hub_mod_txt = "\n".join(
-        strip_comments(open(f).read())
+        strip_comments(Path(f).read_text())
         for f in glob.glob(f"{root}/nix-system-config/modules/**/*.nix", recursive=True)
     )
     all_leaf = [
@@ -147,7 +148,7 @@ def scan_options(root: str, consumer_files: list[str]) -> None:
         for f in glob.glob(f"{root}/{rel_base}/**/*.nix", recursive=True)
         if "template" not in f.lower() and not f.endswith("-ext.nix")
     ]
-    leaf_txt_map = {f: strip_comments(open(f).read()) for f in all_leaf}
+    leaf_txt_map = {f: strip_comments(Path(f).read_text()) for f in all_leaf}
     unreferenced = []
 
     for ns_prefix, rel_base in REPOS:
@@ -202,18 +203,19 @@ def scan_comments(root: str) -> None:
         if any(x in p for x in EXCLUDED_COMMENT_DIRS):
             continue
         run = []
-        for ln, line in enumerate(open(p), 1):
-            s = line.lstrip()
-            if s.startswith("#"):
-                run.append((ln, s))
-            else:
-                if (
-                    len(run) >= 4
-                    and not any(l[1].startswith(("# >", "# ===", "# @", "# Example")) for l in run)
-                    and any(k in l[1] for l in run for k in ("=", "./", ";", "{"))
-                ):
-                    print(f"{os.path.relpath(p, root)}:{run[0][0]}-{run[-1][0]}")
-                run = []
+        with open(p) as fh:
+            for ln, line in enumerate(fh, 1):
+                s = line.lstrip()
+                if s.startswith("#"):
+                    run.append((ln, s))
+                else:
+                    if (
+                        len(run) >= 4
+                        and not any(l[1].startswith(("# >", "# ===", "# @", "# Example")) for l in run)
+                        and any(k in l[1] for l in run for k in ("=", "./", ";", "{"))
+                    ):
+                        print(f"{os.path.relpath(p, root)}:{run[0][0]}-{run[-1][0]}")
+                    run = []
 
 
 def main() -> None:

@@ -33,6 +33,12 @@ in {
     common = {
       authUrl = "https://auth.${systemInfo.domain}";
       ntfyUrl = "https://ntfy.${systemInfo.domain}";
+      smtp = {
+        host = "smtp.gmail.com";
+        username = config.sops.secrets."smtp/username".path;
+        password = config.sops.secrets."smtp/password".path;
+        fromAddress = config.sops.secrets."smtp/from_address".path;
+      };
     };
 
     actualbudget = {
@@ -92,24 +98,31 @@ in {
     gatus = {
       enable = true;
       ntfyAlertToken = config.sops.secrets."ntfy/ntfy_alert_token".path;
-      # extraEndpoints = [
-      #   {
-      #     name = "CrowdSec LAPI (m1s)";
-      #     group = "Security";
-      #     url = "https://crowdsec.m1s.${systemInfo.domain}/health";
-      #     conditions = [
-      #       "[STATUS] == 200"
-      #       "[BODY].status == up"
-      #     ];
-      #   }
-      # ];
+      # Cross-host peer check: email if m1s Gatus loses comms or goes down (ntfy also lives on m1s)
+      extraEndpoints = [
+        {
+          name = "Gatus (m1s)";
+          group = "Observability";
+          url = "https://gatus.m1s.${systemInfo.domain}/health";
+          conditions = [
+            "[STATUS] == 200"
+            "[BODY].status == UP"
+          ];
+          alerts = [
+            {
+              type = "email";
+              description = "\nGatus (m1s)";
+            }
+          ];
+        }
+      ];
     };
 
     grafana = {
       enable = true;
       adminPassword = config.sops.secrets."grafana/admin_password".path;
       grafanaDashboards = lib.mkIf osConfig.nsModules.nsNodeExporter.enable [
-        "${inputs.nix-system-modules}/modules/nsNodeExporter/grafana-dashboard.json"
+        "${inputs.nix-system-modules}/modules/nsNodeExporter/grafana_metrics_dashboard.json"
       ];
       dashboards = grafanaDashboards;
       oidc = {
@@ -121,6 +134,16 @@ in {
 
     homepage = {
       enable = true;
+    };
+
+    immich = {
+      enable = true;
+      mlOnly = true;
+      machineLearning = {
+        # Intel Alder Lake-UP3 Iris Xe iGPU passed through to nixvm
+        backend = "openvino";
+        devices = ["/dev/dri:/dev/dri"];
+      };
     };
 
     jellyfin = {
@@ -196,6 +219,8 @@ in {
     traefik = {
       enable = true;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
+      # Mirror nsTailscale.peerRules: pin only the admin workstation Tailscale /32 (never 100.64.0.0/10 or vps.tsIP)
+      internalAllowedRanges = ["${systemsConfig.wsl.tsIP}/32"];
       # extraDynamicConfig = outputs.nixosConfigurations.vps.config."home-manager".users.vops.hmStacks.traefik.dynamicConfigExport;
       proxyValidation = {
         enable = true;
@@ -217,6 +242,4 @@ in {
       secretEnv = config.sops.secrets."test/secret_env".path;
     };
   };
-
-  virtualisation.quadlet.containers.esphome.meta.subdomain = "esphome-build";
 }

@@ -24,11 +24,9 @@ Implements all 12 steps from the grafana-to-o2 SKILL.md:
 
 import json
 import re
-import random
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-
 
 # ---------------------------------------------------------------------------
 # §4 — Panel type mapping
@@ -138,7 +136,8 @@ def _convert_unit(grafana_unit: str | None) -> str:
     """§7 — Map a Grafana unit string to an O2 unit string."""
     if grafana_unit is None or grafana_unit == "none":
         return "none"
-    return UNIT_MAP.get(grafana_unit, grafana_unit)  # fallback to verbatim
+    mapped = UNIT_MAP.get(grafana_unit, grafana_unit)  # fallback to verbatim
+    return mapped if mapped is not None else "none"
 
 
 def _convert_legend_format(legend: str | None, title: str | None = None) -> str:
@@ -574,7 +573,7 @@ def convert(grafana: dict) -> dict:
         "title": title,
         "description": description,
         "role": "",
-        "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "created": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "tabs": o2_tabs,
         "variables": {
             "list": o2_variables,

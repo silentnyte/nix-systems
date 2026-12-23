@@ -11,7 +11,7 @@
 with lib; let
   remoteDnsConfig = myLib.getRemoteDNSConfig {
     inherit systemsConfig outputs systemInfo;
-    sourceHosts = ["nixos-pveVM" "vps"];
+    sourceHosts = ["nixvm" "vps"];
     # ipOverrides = {
     #   vps = "192.0.2.1";
     # };
@@ -19,12 +19,12 @@ with lib; let
 
   remoteAutheliaConfig = myLib.getRemoteAutheliaConfig {
     inherit outputs;
-    sourceHosts = ["nixos-pveVM" "vps"];
+    sourceHosts = ["nixvm" "vps"];
   };
 
   remoteLldapConfig = myLib.getRemoteLldapConfig {
     inherit outputs;
-    sourceHosts = ["nixos-pveVM" "vps"];
+    sourceHosts = ["nixvm" "vps"];
   };
 in {
   # CONFIG: Safety Assertion for Domain Conflicts
@@ -35,6 +35,7 @@ in {
     common = {
       lokiUrl = "https://loki.${systemInfo.domain}";
       prometheusUrl = "https://prometheus.${systemInfo.domain}";
+      grafanaUrl = "https://grafana.${systemInfo.domain}";
       # openobserveUrl = "https://openobserve.${systemInfo.domain}";
       smtp = {
         host = "smtp.gmail.com";
@@ -106,6 +107,28 @@ in {
 
     gatus = {
       enable = true;
+      # Cross-host peer check: alert via local ntfy if nixvm Gatus loses comms or goes down
+      extraEndpoints = [
+        {
+          name = "Gatus (nixvm)";
+          group = "Observability";
+          url = "https://gatus.nixvm.${systemInfo.domain}/health";
+          conditions = [
+            "[STATUS] == 200"
+            "[BODY].status == UP"
+          ];
+          alerts = [
+            {
+              type = "ntfy";
+              description = "\nGatus (nixvm)";
+              "provider-override" = {
+                topic = "alerts-urgent";
+                priority = 5;
+              };
+            }
+          ];
+        }
+      ];
     };
 
     homeassistant = {
@@ -124,6 +147,26 @@ in {
     immich = {
       enable = true;
       dbPassword = config.sops.secrets."immich/db_password".path;
+      settings = {
+        # Prefer GPU-accelerated remote ML on nixvm, falling back to local pod ML when unavailable
+        machineLearning.urls = [
+          "https://immich-ml.${systemInfo.domain}"
+          # "http://immich-machine-learning:3003"
+        ];
+        # Cap local background job concurrency on 4x Cortex-A55 cores to prevent CPU starvation during bulk uploads
+        job = {
+          backgroundTask.concurrency = 2;
+          editor.concurrency = 1;
+          library.concurrency = 2;
+          metadataExtraction.concurrency = 2;
+          migration.concurrency = 2;
+          notifications.concurrency = 2;
+          search.concurrency = 2;
+          sidecar.concurrency = 2;
+          thumbnailGeneration.concurrency = 1;
+          workflow.concurrency = 2;
+        };
+      };
       oidc = {
         enable = true;
         clientSecret = config.sops.secrets."immich/oidc_client_secret".path;
@@ -172,6 +215,11 @@ in {
     node-red = {
       enable = true;
       credentialSecret = config.sops.secrets."node-red/credential_secret".path;
+      oidc = {
+        enable = true;
+        clientSecret = config.sops.secrets."node-red/oidc_client_secret".path;
+        clientSecretHash = config.sops.secrets."node-red/oidc_client_secret_hash".path;
+      };
     };
 
     ntfy = {
@@ -192,6 +240,8 @@ in {
     traefik = {
       enable = true;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
+      # Mirror nsTailscale.peerRules: pin only the admin workstation Tailscale /32 (never 100.64.0.0/10 or vps.tsIP)
+      internalAllowedRanges = ["${systemsConfig.wsl.tsIP}/32"];
       extraDynamicConfig = import "${inputs.nix-private}/systems/m1s/extraDynamicConfig.nix" {inherit lib systemInfo;};
       # extraDynamicConfig = outputs.nixosConfigurations.vps.config."home-manager".users.vops.hmStacks.traefik.dynamicConfigExport;
       proxyValidation = {
@@ -253,4 +303,7 @@ in {
       };
     };
   };
+
+  # Deprioritize Immich CPU scheduling on m1s so bulk ingestion yields to DNS, auth, and proxy services
+  virtualisation.quadlet.containers.immich-main.serviceConfig.CPUWeight = 20;
 }

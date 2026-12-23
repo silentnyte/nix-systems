@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared host address resolution helpers for nix-system-config scripts.
 # Source from sibling scripts:
 #   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,9 +17,6 @@ _resolve_system_info_file() {
 # Normalize short host aliases to canonical nixosConfiguration names
 normalize_host() {
   case "$1" in
-    pve|pvevm)
-      echo "nixos-pveVM"
-      ;;
     *)
       echo "$1"
       ;;
