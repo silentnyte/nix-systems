@@ -9,15 +9,15 @@ See the [nix-platform README](../README.md) for the overall multi-repository arc
 ## Repository Role & Dependencies
 
 - **Inputs**:
-  - `nixpkgs` (NixOS 26.05 and unstable channel).
-  - [nix-system-modules](../nix-system-modules/README.md) (host-level system services).
-  - [hm-modules](../hm-modules/README.md) (user environments and shared CLI tools).
-  - [nix-quadlet-stacks](../nix-quadlet-stacks/README.md) (rootless Podman container stacks).
-  - [sops-nix](https://github.com/Mic92/sops-nix) (runtime secret decryption).
-  - [impermanence](https://github.com/nix-community/impermanence) (ephemeral root filesystem persistence).
-  - `nix-private` (air-gapped registry: `system-info.nix`, `system-users.nix`, and SOPS files).
+    - `nixpkgs` (NixOS and unstable channel).
+    - [nix-system-modules](../nix-system-modules/README.md) (host-level system services).
+    - [hm-modules](../hm-modules/README.md) (user environments and shared CLI tools).
+    - [nix-quadlet-stacks](../nix-quadlet-stacks/README.md) (rootless Podman container stacks).
+    - [sops-nix](https://github.com/Mic92/sops-nix) (runtime secret decryption).
+    - [impermanence](https://github.com/nix-community/impermanence) (ephemeral root filesystem persistence).
+    - `nix-private` (air-gapped registry: `system-info.nix`, `system-users.nix`, and SOPS files).
 - **Outputs**:
-  - `nixosConfigurations.<hostname>`: Target host builds deployed via `nh os switch` or `nixos-rebuild`.
+    - `nixosConfigurations.<hostname>`: Target host builds deployed via `nh os switch` or `nixos-rebuild`.
 
 ---
 
@@ -25,12 +25,12 @@ See the [nix-platform README](../README.md) for the overall multi-repository arc
 
 Machine declarations reside under `systems/<hostname>/`:
 
-| Host | Architecture | Primary Platform Role | Network Scope |
-| :--- | :--- | :--- | :--- |
-| **`vps`** | `x86_64-linux` | Public edge reverse proxy & mesh VPN coordination | Public WAN / Tailscale Edge |
-| **`m1s`** | `aarch64-linux` | Internal DNS, identity (SSO/LDAP), Git, and primary storage | Private LAN / Tailscale Mesh |
-| **`nixvm`** | `x86_64-linux` | Telemetry aggregation, logging, dashboards, and media streaming | Private LAN / Tailscale Mesh |
-| **`wsl`** | `x86_64-linux` | Local development, evaluation harness, and administrative workstation | Local Workstation |
+| Host        | Architecture    | Primary Platform Role                                                 | Network Scope                |
+| :---------- | :-------------- | :-------------------------------------------------------------------- | :--------------------------- |
+| **`vps`**   | `x86_64-linux`  | Public edge reverse proxy & mesh VPN coordination                     | Public WAN / Tailscale Edge  |
+| **`m1s`**   | `aarch64-linux` | Internal DNS, identity (SSO/LDAP), Git, and primary storage           | Private LAN / Tailscale Mesh |
+| **`nixvm`** | `x86_64-linux`  | Telemetry aggregation, logging, dashboards, and media streaming       | Private LAN / Tailscale Mesh |
+| **`wsl`**   | `x86_64-linux`  | Local development, evaluation harness, and administrative workstation | Local Workstation            |
 
 ```mermaid
 flowchart TD
@@ -80,16 +80,17 @@ flowchart TD
 ## Secret Bindings & Security Boundaries
 
 Secret isolation follows the contract defined in [AGENTS.md §5](../AGENTS.md#5-sops-secrets):
+
 1. **Zero Secret Hardcoding**: Secrets are stored exclusively in sops-encrypted YAML files.
 2. **Receiving Options**: Leaf repositories define options of type `lib.types.path` (e.g. `cfg.dbPassword`) to receive secret paths.
 3. **Explicit Host Bindings**: All SOPS secret paths are resolved in `systems/<host>/stacks-<user>.nix` and passed into module options:
-   ```nix
-   hmStacks.forgejo = {
-     enable     = true;
-     dbPassword = config.sops.secrets."forgejo/db_password".path;
-     secretKey  = config.sops.secrets."forgejo/secret_key".path;
-   };
-   ```
+    ```nix
+    hmStacks.forgejo = {
+      enable     = true;
+      dbPassword = config.sops.secrets."forgejo/db_password".path;
+      secretKey  = config.sops.secrets."forgejo/secret_key".path;
+    };
+    ```
 4. **Native Container Injection**: Stacks inject bound paths as native Podman secrets via `stack-secrets`. For implementation details, see [ARCHITECTURE.md](../nix-quadlet-stacks/ARCHITECTURE.md#c-core-infrastructure-directives).
 
 ---
@@ -113,6 +114,7 @@ nix-system-config/
 ```
 
 Each host folder under `systems/<hostname>/` typically contains:
+
 - `configuration.nix`: Host-level hardware, networking, and `nsModules.*` activations.
 - `home-admin.nix`: Home Manager environment for administrative user (`hmModules.*`).
 - `home-vops.nix`: Environment for the rootless container operator (`vops`).
@@ -123,6 +125,7 @@ Each host folder under `systems/<hostname>/` typically contains:
 ## Private Host & User Registries
 
 System metadata and user records are injected via `nix-private`:
+
 - **`system-info.nix`**: Source of truth for system architectures (`system`), host IPs (`hostIP`, `tsIP`), DNS zones (`domain`), and assigned roles. Dynamically parsed by `flake.nix` to construct `nixosConfigurations`.
 - **`system-users.nix`**: Source of truth for POSIX identifiers (`uid`, `gid`), display names, emails, Unix default settings, and LDAP directory attributes.
 
@@ -149,23 +152,23 @@ nixos-rebuild dry-build --flake .#<hostname>
 
 ## Operator Scripts (`scripts/`)
 
-| Script | Purpose |
-| :--- | :--- |
-| [`audit-scan`](scripts/audit-scan) | Static workspace scanner for flake locks, consumer counts, `*File`/surface flags, option bloat/dead options, dead comments, and markdown links (`--only`). |
-| [`gen-docs`](scripts/gen-docs) | Auto-generates module/stack `README.md` docs and syncs leaf `README.md` summary tables. |
-| [`nix-check-all`](scripts/nix-check-all) | Runs `deadnix`, `statix`, and `nix flake check` across all platform repositories. |
-| [`sync-flakes`](scripts/sync-flakes) | Updates `flake.lock` inputs across leaf repositories and the hub (`-l` local, `-f` full). |
-| [`nh-remote`](scripts/nh-remote) | Deploys NixOS configurations to remote hosts via `nh`. |
-| [`gen-services-catalog`](scripts/gen-services-catalog) | Discovers Blocky DNS, Authelia OIDC, LLDAP groups, and dashboard imports across nodes into `services-catalog.nix`. |
-| [`edge-headscale-sync`](scripts/edge-headscale-sync) | Provisions declared Headscale guest users and hot-reloads `acl.json` over Tailscale SSH (`SIGHUP`) without a full rebuild. |
-| [`edge-ingress-gen`](scripts/edge-ingress-gen) | Discovers cluster quadlet stacks via `nix eval` to populate edge ingress configuration. |
-| [`edge-ingress-sync`](scripts/edge-ingress-sync) | Builds and hot-reloads Traefik `10-edge-ingress.yml` over Tailscale SSH without a full rebuild. |
-| [`edge-frp-sync`](scripts/edge-frp-sync) | Scrapes remote `frpc` proxy domains via `getRemoteFrpConfig` and hot-reloads `10-frp-routes.yml` over Tailscale SSH. |
-| [`inspect-container`](scripts/inspect-container) | Audits running rootless Podman/Docker container UIDs, mount ownership, and healthcheck status. |
-| [`inspect-container-image`](scripts/inspect-container-image) | Probes container images for default user, exposed ports, tooling, and Dockerfile `HEALTHCHECK`. |
-| [`llama-ctx-bench`](scripts/llama-ctx-bench) | Sweeps `llama.cpp` context limits, KV quant types, and `mmproj` modes on GPU to report VRAM, `--fit` pass/fail, and throughput. |
-| [`export-container-configs`](scripts/export-container-configs) | Exports `/nix/store` config paths mounted in running containers to a destination directory. |
-| [`pod-ps`](scripts/pod-ps) / [`pod-ips`](scripts/pod-ips) / [`pod-traefik`](scripts/pod-traefik) | Inspects running Podman containers, IPs, and Traefik labels on a remote host via SSH. |
-| [`pull-logs`](scripts/pull-logs) / [`parse-logs`](scripts/parse-logs) | Pulls remote host/container `journalctl` logs into `_logs/` and parses/deduplicates errors. |
-| [`grafana-to-o2`](scripts/grafana-to-o2) | Converts Grafana dashboard JSONs into OpenObserve dashboard JSON format. |
-| [`git-pre-commit-privacy`](scripts/git-pre-commit-privacy) / [`install-git-hooks`](scripts/install-git-hooks) | Installs and enforces the pre-commit privacy-leak and secret-key check across all repositories. |
+| Script                                                                                                        | Purpose                                                                                                                                                    |
+| :------------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`audit-scan`](scripts/audit-scan)                                                                            | Static workspace scanner for flake locks, consumer counts, `*File`/surface flags, option bloat/dead options, dead comments, and markdown links (`--only`). |
+| [`gen-docs`](scripts/gen-docs)                                                                                | Auto-generates module/stack `README.md` docs and syncs leaf `README.md` summary tables.                                                                    |
+| [`nix-check-all`](scripts/nix-check-all)                                                                      | Runs `deadnix`, `statix`, and `nix flake check` across all platform repositories.                                                                          |
+| [`sync-flakes`](scripts/sync-flakes)                                                                          | Updates `flake.lock` inputs across leaf repositories and the hub (`-l` local, `-f` full).                                                                  |
+| [`nh-remote`](scripts/nh-remote)                                                                              | Deploys NixOS configurations to remote hosts via `nh`.                                                                                                     |
+| [`gen-services-catalog`](scripts/gen-services-catalog)                                                        | Discovers Blocky DNS, Authelia OIDC, LLDAP groups, and dashboard imports across nodes into `services-catalog.nix`.                                         |
+| [`edge-headscale-sync`](scripts/edge-headscale-sync)                                                          | Provisions declared Headscale guest users and hot-reloads `acl.json` over Tailscale SSH (`SIGHUP`) without a full rebuild.                                 |
+| [`edge-ingress-gen`](scripts/edge-ingress-gen)                                                                | Discovers cluster quadlet stacks via `nix eval` to populate edge ingress configuration.                                                                    |
+| [`edge-ingress-sync`](scripts/edge-ingress-sync)                                                              | Builds and hot-reloads Traefik `10-edge-ingress.yml` over Tailscale SSH without a full rebuild.                                                            |
+| [`edge-frp-sync`](scripts/edge-frp-sync)                                                                      | Scrapes remote `frpc` proxy domains via `getRemoteFrpConfig` and hot-reloads `10-frp-routes.yml` over Tailscale SSH.                                       |
+| [`inspect-container`](scripts/inspect-container)                                                              | Audits running rootless Podman/Docker container UIDs, mount ownership, and healthcheck status.                                                             |
+| [`inspect-container-image`](scripts/inspect-container-image)                                                  | Probes container images for default user, exposed ports, tooling, and Dockerfile `HEALTHCHECK`.                                                            |
+| [`llama-ctx-bench`](scripts/llama-ctx-bench)                                                                  | Sweeps `llama.cpp` context limits, KV quant types, and `mmproj` modes on GPU to report VRAM, `--fit` pass/fail, and throughput.                            |
+| [`export-container-configs`](scripts/export-container-configs)                                                | Exports `/nix/store` config paths mounted in running containers to a destination directory.                                                                |
+| [`pod-ps`](scripts/pod-ps) / [`pod-ips`](scripts/pod-ips) / [`pod-traefik`](scripts/pod-traefik)              | Inspects running Podman containers, IPs, and Traefik labels on a remote host via SSH.                                                                      |
+| [`pull-logs`](scripts/pull-logs) / [`parse-logs`](scripts/parse-logs)                                         | Pulls remote host/container `journalctl` logs into `_logs/` and parses/deduplicates errors.                                                                |
+| [`grafana-to-o2`](scripts/grafana-to-o2)                                                                      | Converts Grafana dashboard JSONs into OpenObserve dashboard JSON format.                                                                                   |
+| [`git-pre-commit-privacy`](scripts/git-pre-commit-privacy) / [`install-git-hooks`](scripts/install-git-hooks) | Installs and enforces the pre-commit privacy-leak and secret-key check across all repositories.                                                            |

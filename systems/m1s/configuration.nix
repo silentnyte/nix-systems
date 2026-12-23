@@ -84,10 +84,10 @@
   };
 
   # Cap journald size (/var/log/journal is persisted to NVMe via nsPersistence below)
-  services.journald.extraConfig = ''
-    SystemMaxUse=250M
-    RuntimeMaxUse=64M
-  '';
+  services.journald.settings.Journal = {
+    SystemMaxUse = "250M";
+    RuntimeMaxUse = "64M";
+  };
 
   # Prevent local Nix builds from saturating 4x Cortex-A55 cores or starving DNS/auth services
   nix.settings = {
@@ -190,10 +190,10 @@
   };
 
   # Isolate untrusted IoT VLAN (VLAN 30):
-  # - denyInterfaces: Stops host Avahi mDNS responder from advertising m1s.local on IoT VLAN.
+  # - deny-interfaces: Stops host Avahi mDNS responder from advertising m1s.local on IoT VLAN.
   # - openFirewall = false: Disables NixOS's default interface-blind global rules (-p tcp --dport 22/5353),
   #   preventing SSH and Avahi from bleeding onto the IoT VLAN. Ports are scoped strictly per-interface below.
-  services.avahi.denyInterfaces = ["iot"];
+  services.avahi.settings.server.deny-interfaces = ["iot"];
   services.avahi.openFirewall = false;
   services.openssh.openFirewall = false;
 
