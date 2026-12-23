@@ -43,6 +43,7 @@ in {
       authUrl = "https://auth.${systemInfo.domain}";
       lokiUrl = "https://loki.${systemInfo.domain}";
       prometheusUrl = "https://prometheus.${systemInfo.domain}";
+      # grafanaUrl = "https://grafana.${systemInfo.domain}";
     };
 
     alloy = {

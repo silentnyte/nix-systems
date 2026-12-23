@@ -35,6 +35,7 @@ in {
     common = {
       lokiUrl = "https://loki.${systemInfo.domain}";
       prometheusUrl = "https://prometheus.${systemInfo.domain}";
+      grafanaUrl = "https://grafana.${systemInfo.domain}";
       # openobserveUrl = "https://openobserve.${systemInfo.domain}";
       smtp = {
         host = "smtp.gmail.com";
