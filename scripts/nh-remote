@@ -3,11 +3,16 @@
 # Deploy NixOS configuration to a remote host using nh
 #
 # Usage:
-#   nh-remote <hostname> [extra-args...]
+#   nh-remote <hostname> [action] [--pull-images] [extra-args...]
+#
+# Options:
+#   --pull-images   Pre-pull missing Quadlet container images on the remote host
+#                   (as vops) before deploying. Only valid with --boot.
 #
 # Examples:
 #   nh-remote m1s
 #   nh-remote m1s --boot
+#   nh-remote m1s --boot --pull-images
 #   nh-remote nixvm test
 #
 # Underlying command executed:
@@ -26,34 +31,17 @@ source "${SCRIPT_DIR}/lib/resolve-host.sh"
 
 # Check if hostname argument is provided
 if [ $# -lt 1 ]; then
-  echo "Usage: nh-remote <hostname> [extra-args...]"
-  echo "Example: nh-remote m1s"
+  echo "Usage: nh-remote <hostname> [action] [--pull-images] [extra-args...]"
+  echo "Example: nh-remote m1s --boot --pull-images"
   exit 1
 fi
 
 HOST=$(normalize_host "$1")
 shift
 
-# Ensure NH_PRIVATE and NH_FLAKE are set
-if [ -z "${NH_PRIVATE:-}" ]; then
-  echo "Error: NH_PRIVATE environment variable is not set."
-  exit 1
-fi
-if [ -z "${NH_FLAKE:-}" ]; then
-  echo "Error: NH_FLAKE environment variable is not set."
-  exit 1
-fi
-
-# Resolve target host (tsIP -> .local -> hostIP)
-TARGET_HOST=$(resolve_host_ip "$HOST")
-if [ -z "$TARGET_HOST" ]; then
-  echo "Error: Could not resolve IP for host '$HOST' from ${NH_PRIVATE}/system-info.nix." >&2
-  exit 1
-fi
-echo "Deploying to '$HOST' via '${TARGET_HOST}'..."
-
-# Parse optional action parameter (switch, boot, test, build)
+# Parse optional action and script flags (switch, boot, test, build, --pull-images)
 ACTION="switch"
+PULL_IMAGES=false
 EXTRA_ARGS=()
 
 for arg in "$@"; do
@@ -70,11 +58,62 @@ for arg in "$@"; do
     --switch|switch)
       ACTION="switch"
       ;;
+    --pull-images)
+      PULL_IMAGES=true
+      ;;
     *)
       EXTRA_ARGS+=("$arg")
       ;;
   esac
 done
+
+if [ "$PULL_IMAGES" = true ] && [ "$ACTION" != "boot" ]; then
+  echo "Error: --pull-images can only be used with --boot (got action: '$ACTION')." >&2
+  exit 1
+fi
+
+# Ensure NH_PRIVATE and NH_FLAKE are set
+if [ -z "${NH_PRIVATE:-}" ]; then
+  echo "Error: NH_PRIVATE environment variable is not set." >&2
+  exit 1
+fi
+if [ -z "${NH_FLAKE:-}" ]; then
+  echo "Error: NH_FLAKE environment variable is not set." >&2
+  exit 1
+fi
+
+# Resolve target host (tsIP -> .local -> hostIP)
+TARGET_HOST=$(resolve_host_ip "$HOST")
+if [ -z "$TARGET_HOST" ]; then
+  echo "Error: Could not resolve IP for host '$HOST' from ${NH_PRIVATE}/system-info.nix." >&2
+  exit 1
+fi
+echo "Deploying to '$HOST' via '${TARGET_HOST}'..."
+
+# Pre-pull missing rootless Podman images on the target host before copying the closure
+if [ "$PULL_IMAGES" = true ]; then
+  echo "Evaluating Quadlet container images for '$HOST'..."
+  IMAGES=$(nix eval --json "${NH_FLAKE}#nixosConfigurations.${HOST}.config.home-manager.users.vops.virtualisation.quadlet.containers" \
+    --apply 'containers: builtins.filter (img: builtins.isString img && img != "") (builtins.map (c: c.containerConfig.image or null) (builtins.attrValues containers))' \
+    --override-input nix-private "git+file://$NH_PRIVATE" \
+    | jq -r 'unique[]')
+
+  if [ -n "$IMAGES" ]; then
+    IMAGE_COUNT=$(printf '%s\n' "$IMAGES" | wc -l)
+    echo "Checking/pre-pulling ${IMAGE_COUNT} image(s) on vops@${TARGET_HOST}..."
+    printf '%s\n' "$IMAGES" | ssh "vops@${TARGET_HOST}" 'xargs -r -P 4 -n 1 sh -c '\''
+      img="$1"
+      if podman image exists "$img" >/dev/null 2>&1; then
+        echo "  [cached] $img"
+      else
+        echo "  [pull]   $img"
+        podman pull "$img"
+      fi
+    '\'' _'
+  else
+    echo "No container images found for '$HOST'."
+  fi
+fi
 
 # Execute nh os
 exec nh os "$ACTION" -H "$HOST" --target-host "admin@$TARGET_HOST" --elevation-strategy passwordless -- --override-input nix-private "git+file://$NH_PRIVATE" "${EXTRA_ARGS[@]}"
