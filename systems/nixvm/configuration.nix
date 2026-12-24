@@ -66,7 +66,7 @@
 
     nsTailscale = {
       enable = true;
-      # Keep LAN Blocky authoritative on nixvm so Headscale Split DNS never routes cross-host server traffic onto tailscale0
+      # Keep LAN Blocky authoritative so Headscale Split DNS never routes cross-host server traffic onto tailscale0
       acceptDns = false;
       # Tags (tag:server, tag:backup-target) are enforced server-side in Headscale; source-IP rules provide the hard host-level boundary
       peerRules = [
@@ -82,6 +82,7 @@
         }
       ];
     };
+
     # Required for Antigravity AI / VS Code server (enables nix-ld and auto-fix patching for .antigravity-ide-server)
     nsVscodeServer.enable = true;
   };
