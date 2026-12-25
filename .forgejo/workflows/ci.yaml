@@ -35,6 +35,12 @@ jobs:
         runs-on: nix-latest
         steps:
             - uses: actions/checkout@v7
+            - name: Configure Git Auth for Leaf Repos
+              env:
+                REPO_TOKEN: ${{ github.token }}
+              run: |
+                  AUTH=$(printf 'x-access-token:%s' "$REPO_TOKEN" | base64 | tr -d '\n')
+                  git config --global "http.${GITHUB_SERVER_URL}/.extraheader" "AUTHORIZATION: basic ${AUTH}"
             - name: Flake Check (with local dummy secrets)
               run: |
                   nix flake check --keep-going \
@@ -52,6 +58,12 @@ jobs:
                 host: [m1s, nixvm, vps, wsl]
         steps:
             - uses: actions/checkout@v7
+            - name: Configure Git Auth for Leaf Repos
+              env:
+                REPO_TOKEN: ${{ github.token }}
+              run: |
+                  AUTH=$(printf 'x-access-token:%s' "$REPO_TOKEN" | base64 | tr -d '\n')
+                  git config --global "http.${GITHUB_SERVER_URL}/.extraheader" "AUTHORIZATION: basic ${AUTH}"
             - name: Build Toplevel Dry-Run
               run: |
                   nix build .#nixosConfigurations.${{ matrix.host }}.config.system.build.toplevel \
