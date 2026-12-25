@@ -43,7 +43,7 @@
         ];
         subdomain = "m1s";
         sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEKeiVPJ7pynO8/2zDecwuF/v0yAk/ccSdbhfod9vJ/e root@m1s";
-        borgPublicKey = "";
+        borgPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFmITr7fJcD5rLs0iZ9p+vGbzSoh6jAGg6M0+oXJQr62 borg@example";
       };
 
     nixvm =
@@ -58,7 +58,7 @@
         wgPublicKey = "";
         subdomain = "nixvm";
         sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILES7qPcTCOSQTx5KSud65cXXTXVqasMoWhZfib6VQf3 root@nixvm";
-        borgPublicKey = "";
+        borgPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFmITr7fJcD5rLs0iZ9p+vGbzSoh6jAGg6M0+oXJQr62 borg@example";
       };
 
     vps =
@@ -72,7 +72,7 @@
         wgIP = "10.0.100.13";
         subdomain = "vps";
         sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFGxnSjxS4GsIyMXiAJvy63BfYNk9Dn8eCaRmAd04pcY root@vps";
-        borgPublicKey = "";
+        borgPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFmITr7fJcD5rLs0iZ9p+vGbzSoh6jAGg6M0+oXJQr62 borg@example";
       };
 
     wsl =
