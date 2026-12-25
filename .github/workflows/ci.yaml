@@ -42,7 +42,7 @@ jobs:
                     --override-input nix-quadlet-stacks "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-quadlet-stacks" \
                     --override-input hm-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/hm-modules" \
                     --override-input nix-system-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-system-modules" \
-                    --override-input nix-private path:./secrets
+                    --override-input nix-private path:./private
 
     build-systems:
         name: Evaluate ${{ matrix.host }}
@@ -61,5 +61,5 @@ jobs:
                     --override-input nix-quadlet-stacks "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-quadlet-stacks" \
                     --override-input hm-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/hm-modules" \
                     --override-input nix-system-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-system-modules" \
-                    --override-input nix-private path:./secrets \
+                    --override-input nix-private path:./private \
                     --dry-run
