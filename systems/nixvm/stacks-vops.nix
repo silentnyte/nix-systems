@@ -167,7 +167,7 @@ in {
     };
 
     n8n = {
-      enable = true;
+      enable = false;
     };
 
     openobserve = {
