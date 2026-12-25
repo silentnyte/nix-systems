@@ -1,0 +1,62 @@
+name: "CI Hub System Validator"
+
+on:
+    pull_request:
+        branches: [main]
+    push:
+        branches: [main]
+    workflow_dispatch:
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: true
+
+env:
+    NIX_CONFIG: |
+        extra-experimental-features = nix-command flakes pipe-operators
+        extra-substituters = file:///nix-cache
+        require-sigs = false
+
+jobs:
+    lint-and-format:
+        name: Lint & Format Check
+        runs-on: nix-latest
+        steps:
+            - uses: actions/checkout@v7
+            - name: Check Formatting (alejandra)
+              run: nix fmt -- --check .
+            - name: Check Dead Code (deadnix)
+              run: nix run nixpkgs#deadnix -- -f -L --exclude .git .
+            - name: Lint Anti-patterns (statix)
+              run: nix run nixpkgs#statix -- check --config ./statix.toml .
+
+    check-flake:
+        name: Flake Check
+        runs-on: nix-latest
+        steps:
+            - uses: actions/checkout@v7
+            - name: Flake Check (with local dummy secrets)
+              run: |
+                  nix flake check --keep-going \
+                    --override-input nix-quadlet-stacks "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-quadlet-stacks" \
+                    --override-input hm-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/hm-modules" \
+                    --override-input nix-system-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-system-modules" \
+                    --override-input nix-private path:./secrets
+
+    build-systems:
+        name: Evaluate ${{ matrix.host }}
+        runs-on: nix-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                host: [m1s, nixvm, vps, wsl]
+        steps:
+            - uses: actions/checkout@v7
+            - name: Build Toplevel Dry-Run
+              run: |
+                  nix build .#nixosConfigurations.${{ matrix.host }}.config.system.build.toplevel \
+                    --override-input nix-quadlet-stacks "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-quadlet-stacks" \
+                    --override-input hm-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/hm-modules" \
+                    --override-input nix-system-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-system-modules" \
+                    --override-input nix-private path:./secrets \
+                    --dry-run

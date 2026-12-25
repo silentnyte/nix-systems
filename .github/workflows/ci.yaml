@@ -11,13 +11,16 @@ concurrency:
     group: ${{ github.workflow }}-${{ github.ref }}
     cancel-in-progress: true
 
+env:
+    NIX_CONFIG: "extra-experimental-features = nix-command flakes pipe-operators"
+
 jobs:
     lint-and-format:
         name: Lint & Format Check
-        runs-on: ubuntu-24.04
+        runs-on: ubuntu-26.04
         steps:
-            - uses: actions/checkout@v4
-            - uses: DeterminateSystems/nix-installer-action@main
+            - uses: actions/checkout@v7
+            - uses: DeterminateSystems/determinate-nix-action@v3
             - uses: DeterminateSystems/magic-nix-cache-action@main
             - name: Check Formatting (alejandra)
               run: nix fmt -- --check .
@@ -28,27 +31,35 @@ jobs:
 
     check-flake:
         name: Flake Check
-        runs-on: ubuntu-24.04
+        runs-on: ubuntu-26.04
         steps:
-            - uses: actions/checkout@v4
-            - uses: DeterminateSystems/nix-installer-action@main
+            - uses: actions/checkout@v7
+            - uses: DeterminateSystems/determinate-nix-action@v3
             - uses: DeterminateSystems/magic-nix-cache-action@main
             - name: Flake Check (with local dummy secrets)
-              run: nix flake check --keep-going --override-input nix-private path:./secrets
+              run: |
+                  nix flake check --keep-going \
+                    --override-input nix-quadlet-stacks "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-quadlet-stacks" \
+                    --override-input hm-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/hm-modules" \
+                    --override-input nix-system-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-system-modules" \
+                    --override-input nix-private path:./secrets
 
     build-systems:
         name: Evaluate ${{ matrix.host }}
-        runs-on: ubuntu-24.04
+        runs-on: ubuntu-26.04
         strategy:
             fail-fast: false
             matrix:
                 host: [m1s, nixvm, vps, wsl]
         steps:
-            - uses: actions/checkout@v4
-            - uses: DeterminateSystems/nix-installer-action@main
+            - uses: actions/checkout@v7
+            - uses: DeterminateSystems/determinate-nix-action@v3
             - uses: DeterminateSystems/magic-nix-cache-action@main
             - name: Build Toplevel Dry-Run
               run: |
                   nix build .#nixosConfigurations.${{ matrix.host }}.config.system.build.toplevel \
+                    --override-input nix-quadlet-stacks "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-quadlet-stacks" \
+                    --override-input hm-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/hm-modules" \
+                    --override-input nix-system-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-system-modules" \
                     --override-input nix-private path:./secrets \
                     --dry-run
