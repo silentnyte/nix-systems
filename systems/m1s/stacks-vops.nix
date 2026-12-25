@@ -146,6 +146,7 @@ in {
 
     immich = {
       enable = true;
+      machineLearning.enable = false;
       dbPassword = config.sops.secrets."immich/db_password".path;
       settings = {
         # Prefer GPU-accelerated remote ML on nixvm, falling back to local pod ML when unavailable
