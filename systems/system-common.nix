@@ -6,7 +6,7 @@
 }:
 with lib; {
   # Common system configuration
-  system.stateVersion = mkDefault "26.05";
+  system.stateVersion = mkDefault "26.11";
 
   # <https://en.wikipedia.org/wiki/List_of_tz_database_time_zones>
   time.timeZone = mkDefault "America/New_York";
@@ -34,11 +34,11 @@ with lib; {
       enable = mkDefault true;
       nssmdns4 = mkDefault true;
       openFirewall = mkDefault true;
-      publish = {
-        enable = mkDefault true;
-        addresses = mkDefault true;
-        # workstation = true;  # Allows device discovery
-        # userServices = true; # Allows daemons (Samba, CUPS, etc.) to advertise over mDNS
+      settings.publish = {
+        disable-publishing = mkDefault false;
+        publish-addresses = mkDefault true;
+        # publish-workstation = true;  # Allows device discovery
+        # disable-user-service-publishing = false; # Allows daemons (Samba, CUPS, etc.) to advertise over mDNS
       };
     };
 

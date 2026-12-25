@@ -95,6 +95,13 @@ in {
       adminPassword = config.sops.secrets."esphome/admin_password".path;
     };
 
+    forgejo-runner = {
+      enable = true;
+      instanceUrl = "https://git.${systemInfo.domain}";
+      uuid = config.sops.secrets."forgejo-runner/uuid".path;
+      token = config.sops.secrets."forgejo-runner/token".path;
+    };
+
     gatus = {
       enable = true;
       ntfyAlertToken = config.sops.secrets."ntfy/ntfy_alert_token".path;

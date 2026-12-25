@@ -4,6 +4,8 @@
       uid = 1001;
       gid = 100;
       email = "admin@example.com";
+      gitEmail = "admin@example.com";
+      sshPublicKey = "";
       displayName = "Administrator";
       firstName = "Admin";
       lastName = "User";
@@ -11,6 +13,7 @@
         isNormalUser = true;
         extraGroups = ["wheel" "networkmanager"];
         linger = false;
+        shell = "fish";
       };
       ldap = {
         password_secret_key = "users/admin/password";
@@ -31,6 +34,8 @@
       uid = 1000;
       gid = 100;
       email = "vops@example.com";
+      sshPublicKey = "";
+      authorizedKeys = [];
       displayName = "Virtualization Operations";
       firstName = "Vops";
       lastName = "User";
@@ -38,6 +43,7 @@
         isNormalUser = true;
         extraGroups = ["systemd-journal" "bluetooth"];
         linger = true;
+        shell = "fish";
       };
       ldap = {
         password_secret_key = "users/vops/password";
@@ -51,6 +57,7 @@
       uid = 1002;
       gid = 100;
       email = "myuser@example.com";
+      sshPublicKey = "";
       displayName = "My User";
       firstName = "My";
       lastName = "User";
@@ -58,6 +65,7 @@
         isNormalUser = true;
         extraGroups = [];
         linger = false;
+        shell = "fish";
       };
       ldap = {
         password_secret_key = "users/myuser/password";

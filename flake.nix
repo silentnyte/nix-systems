@@ -2,12 +2,11 @@
   description = "NixOS and Home Manager configurations with support for rootless Podman via quadlet-nix";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     nixpkgs-unstable.url = "github:nixos/nixpkgs/nixos-unstable";
 
     sops-nix = {
-      # FIXME(sops): sops-nix updated its go.mod to require Go >= 1.26.0, but Nixpkgs is currently providing Go 1.25.10
-      url = "github:Mic92/sops-nix/13616fff713a9f94055c66f15687ebdc17a335df";
+      url = "github:Mic92/sops-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     impermanence = {
@@ -23,7 +22,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     home-manager = {
-      url = "github:nix-community/home-manager/release-26.05";
+      url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     antigravity-nix = {

@@ -80,10 +80,14 @@
     # it relies on nsPodman and the setuid helper binary newuidmap (and newgidmap) on the host system
     nsPodman.enable = true;
 
+    nsTailscale = {
+      enable = true;
+      # Keep LAN Blocky authoritative so Headscale Split DNS never routes cross-host server traffic onto tailscale0
+      acceptDns = false;
+    };
+
     # Required for Antigravity AI / VS Code server (enables nix-ld and auto-fix patching for .antigravity-ide-server)
     nsVscodeServer.enable = true;
-
-    nsTailscale.enable = true;
   };
 
   # Dev environment tools

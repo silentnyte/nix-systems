@@ -84,10 +84,10 @@
   };
 
   # Cap journald size (/var/log/journal is persisted to NVMe via nsPersistence below)
-  services.journald.extraConfig = ''
-    SystemMaxUse=250M
-    RuntimeMaxUse=64M
-  '';
+  services.journald.settings.Journal = {
+    SystemMaxUse = "250M";
+    RuntimeMaxUse = "64M";
+  };
 
   # Prevent local Nix builds from saturating 4x Cortex-A55 cores or starving DNS/auth services
   nix.settings = {
@@ -131,7 +131,7 @@
 
     nsTailscale = {
       enable = true;
-      # Keep LAN Blocky authoritative on m1s so Headscale Split DNS never routes cross-host server traffic onto tailscale0
+      # Keep LAN Blocky authoritative so Headscale Split DNS never routes cross-host server traffic onto tailscale0
       acceptDns = false;
       # Tag (tag:server) is enforced server-side in Headscale; source-IP rules provide the hard host-level boundary
       peerRules = [
@@ -143,10 +143,11 @@
         {
           # Admin workstation: allow SSH for nh remote deployments and HTTPS over Tailscale
           sourceIP = systemsConfig.wsl.tsIP;
-          tcpPorts = [22 443];
+          tcpPorts = [22 443 2222];
         }
       ];
     };
+
     # Required for Antigravity AI / VS Code server (enables nix-ld and auto-fix patching for .antigravity-ide-server)
     nsVscodeServer.enable = true;
   };
@@ -190,10 +191,10 @@
   };
 
   # Isolate untrusted IoT VLAN (VLAN 30):
-  # - denyInterfaces: Stops host Avahi mDNS responder from advertising m1s.local on IoT VLAN.
+  # - deny-interfaces: Stops host Avahi mDNS responder from advertising m1s.local on IoT VLAN.
   # - openFirewall = false: Disables NixOS's default interface-blind global rules (-p tcp --dport 22/5353),
   #   preventing SSH and Avahi from bleeding onto the IoT VLAN. Ports are scoped strictly per-interface below.
-  services.avahi.denyInterfaces = ["iot"];
+  services.avahi.settings.server.deny-interfaces = ["iot"];
   services.avahi.openFirewall = false;
   services.openssh.openFirewall = false;
 

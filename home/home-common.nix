@@ -12,7 +12,7 @@
   };
 
   config = {
-    home.stateVersion = "26.05";
+    home.stateVersion = "26.11";
     home.file.".ssh/id_ed25519.pub" = lib.mkIf (hmUser ? sshPublicKey && hmUser.sshPublicKey != "") {
       text = "${hmUser.sshPublicKey}\n";
     };

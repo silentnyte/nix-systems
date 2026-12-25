@@ -25,6 +25,49 @@ with lib; let
   isolateSopsFile = file:
     builtins.toFile (builtins.unsafeDiscardStringContext (baseNameOf file)) (builtins.readFile file);
 
+  # Pure-Nix SOPS YAML key extractor (avoids IFD from myLib.readYAML so cross-arch
+  # eval like x86_64-linux checking aarch64-linux hosts works without a builder).
+  readSopsKeys = sopsFile: let
+    lines = splitString "\n" (builtins.readFile sopsFile);
+    step = acc: line: let
+      trimmed = trim line;
+      m = builtins.match "^( *)([^:#\"'[:space:]]+):([[:space:]]*(.*))?$" line;
+    in
+      if acc.done || trimmed == "" || hasPrefix "#" trimmed || trimmed == "---"
+      then acc
+      else if line == "sops:" || hasPrefix "sops: " line
+      then acc // {done = true;}
+      else if m == null
+      then throw "modules.sops: unsupported YAML syntax in ${toString sopsFile}: ${line}"
+      else let
+        indent = stringLength (elemAt m 0);
+        key = elemAt m 1;
+        val =
+          if elemAt m 3 == null
+          then ""
+          else trim (elemAt m 3);
+        parent = filter (p: p.indent < indent) acc.stack;
+        path = map (p: p.key) parent ++ [key];
+      in
+        if val == ""
+        then acc // {stack = parent ++ [{inherit indent key;}];}
+        else if hasPrefix "ENC[" val
+        then
+          acc
+          // {
+            stack = parent;
+            keys = acc.keys ++ [(concatStringsSep "/" path)];
+          }
+        else throw "modules.sops: expected ENC[...] or nested mapping in ${toString sopsFile} at key '${concatStringsSep "/" path}'";
+  in
+    (foldl' step {
+        done = false;
+        stack = [];
+        keys = [];
+      }
+      lines)
+    .keys;
+
   # Determine ownership dynamically based on directory location:
   # - files under systems-root/ belong strictly to root (0400 root:root)
   # - files under apps-vops/ belong to the container user vops (0400 vops:users)
@@ -32,8 +75,7 @@ with lib; let
     isSystem = hasPrefix "${secretsDir}/systems-root/" sopsFile;
     isolatedFile = isolateSopsFile sopsFile;
   in
-    removeAttrs (myLib.readYAML sopsFile) ["sops"]
-    |> myLib.flattenAttrs "" "/"
+    readSopsKeys sopsFile
     |> map (k:
       nameValuePair k {
         sopsFile = isolatedFile;
