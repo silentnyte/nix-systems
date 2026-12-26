@@ -3,8 +3,14 @@ name: "CI Hub System Validator"
 on:
     pull_request:
         branches: [main]
+        paths-ignore:
+            - "**/*.md"
+            - "renovate.json5"
     push:
         branches: [main]
+        paths-ignore:
+            - "**/*.md"
+            - "renovate.json5"
     workflow_dispatch:
 
 concurrency:
@@ -37,7 +43,7 @@ jobs:
             - uses: actions/checkout@v7
             - name: Configure Git Auth for Leaf Repos
               env:
-                REPO_TOKEN: ${{ github.token }}
+                  REPO_TOKEN: ${{ github.token }}
               run: |
                   AUTH=$(printf 'x-access-token:%s' "$REPO_TOKEN" | base64 | tr -d '\n')
                   git config --global "http.${GITHUB_SERVER_URL}/.extraheader" "AUTHORIZATION: basic ${AUTH}"
@@ -60,7 +66,7 @@ jobs:
             - uses: actions/checkout@v7
             - name: Configure Git Auth for Leaf Repos
               env:
-                REPO_TOKEN: ${{ github.token }}
+                  REPO_TOKEN: ${{ github.token }}
               run: |
                   AUTH=$(printf 'x-access-token:%s' "$REPO_TOKEN" | base64 | tr -d '\n')
                   git config --global "http.${GITHUB_SERVER_URL}/.extraheader" "AUTHORIZATION: basic ${AUTH}"
