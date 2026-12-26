@@ -30,14 +30,14 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nix-quadlet-stacks = {
-      # url = "github:xxx/nix-quadlet-stacks";
+      # url = "github:silentnyte/nix-quadlet-stacks";
       url = "path:/persist/storage/nix-platform/nix-quadlet-stacks";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.home-manager.follows = "home-manager";
       inputs.quadlet-nix.follows = "quadlet-nix";
     };
     hm-modules = {
-      # url = "github:xxx/hm-modules";
+      # url = "github:silentnyte/hm-modules";
       url = "path:/persist/storage/nix-platform/hm-modules";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.nixpkgs-unstable.follows = "nixpkgs-unstable";
@@ -45,7 +45,7 @@
       inputs.quadlet-nix.follows = "quadlet-nix";
     };
     nix-modules = {
-      # url = "github:xxx/nix-modules";
+      # url = "github:silentnyte/nix-modules";
       url = "path:/persist/storage/nix-platform/nix-modules";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.impermanence.follows = "impermanence";
