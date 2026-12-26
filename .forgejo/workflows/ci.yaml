@@ -22,6 +22,8 @@ env:
         extra-experimental-features = nix-command flakes pipe-operators
         extra-substituters = file:///nix-cache
         require-sigs = false
+        # Always re-resolve mutable leaf repo HEADs cached in the persistent /.cache/nix volume
+        tarball-ttl = 0
 
 jobs:
     lint-and-format:
