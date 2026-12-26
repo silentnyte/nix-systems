@@ -18,10 +18,11 @@
 # Underlying command executed:
 #   nh os <action> -H <hostname> \
 #     --target-host "admin@<hostname>.local" \
-#     --elevation-strategy passwordless \
+#     --elevation-strategy <passwordless|auto> \
 #     -- --override-input nix-private "git+file://$NH_PRIVATE" [extra-args...]
 #
 # (Note: Resolves host via scripts/lib/resolve-host.sh: tsIP -> <hostname>.local -> hostIP)
+# (Note: Uses --elevation-strategy passwordless when remote sudo -n true succeeds, otherwise auto)
 
 set -euo pipefail
 
@@ -115,6 +116,14 @@ if [ "$PULL_IMAGES" = true ]; then
   fi
 fi
 
+# Use passwordless elevation when remote NOPASSWD sudo is available; otherwise prompt via auto
+# (preserves nh's detached systemd-run unit on password-protected hosts like vps).
+if ssh -o BatchMode=yes -o ConnectTimeout=5 "admin@${TARGET_HOST}" "sudo -n true" >/dev/null 2>&1; then
+  ELEVATION_STRATEGY="passwordless"
+else
+  ELEVATION_STRATEGY="auto"
+fi
+
 # Execute nh os
-exec nh os "$ACTION" -H "$HOST" --target-host "admin@$TARGET_HOST" --elevation-strategy passwordless -- --override-input nix-private "git+file://$NH_PRIVATE" "${EXTRA_ARGS[@]}"
+exec nh os "$ACTION" -H "$HOST" --target-host "admin@$TARGET_HOST" --elevation-strategy "$ELEVATION_STRATEGY" -- --override-input nix-private "git+file://$NH_PRIVATE" "${EXTRA_ARGS[@]}"
 

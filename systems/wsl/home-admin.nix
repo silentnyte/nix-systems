@@ -117,9 +117,9 @@ in {
     nh-vps = "nh-remote vps";
 
     # System maintenance (clean journal & reboot via SSH config tsIP aliases)
-    flush-m1s = "ssh m1s \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
-    flush-nixvm = "ssh nixvm \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
-    flush-vps = "ssh vps \"sudo journalctl --flush --rotate && sudo journalctl --vacuum-time=1s && sudo reboot\"";
+    flush-m1s = "ssh -t m1s \"sudo sh -c 'journalctl --flush --rotate && journalctl --vacuum-time=1s && reboot'\"";
+    flush-nixvm = "ssh -t nixvm \"sudo sh -c 'journalctl --flush --rotate && journalctl --vacuum-time=1s && reboot'\"";
+    flush-vps = "ssh -t vps \"sudo sh -c 'journalctl --flush --rotate && journalctl --vacuum-time=1s && reboot'\"";
 
     # User systemd service units (vops via SSH config tsIP aliases)
     svc-m1s = "ssh m1s \"sudo SYSTEMD_COLORS=1 systemctl --user -M vops@ list-units --no-pager --type=service --all | grep -v healthcheck\"";

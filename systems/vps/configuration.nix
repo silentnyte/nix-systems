@@ -138,42 +138,7 @@
   # Required so hashedPasswordFile updates existing /etc/shadow entries on switch
   users.mutableUsers = false;
   users.users.admin.hashedPasswordFile = config.sops.secrets."users/admin/sudo-password-vps".path;
-  security.sudo = {
-    wheelNeedsPassword = true;
-    # Allow passwordless nh remote activation (--elevation-strategy passwordless) and flush-vps
-    # maintenance while requiring a password for all other sudo commands.
-    extraRules = [
-      {
-        users = ["admin"];
-        commands = [
-          {
-            command = "/run/current-system/sw/bin/nix build --no-link --profile /nix/var/nix/profiles/system *";
-            options = ["NOPASSWD"];
-          }
-          {
-            command = "/run/current-system/sw/bin/nix-env -p /nix/var/nix/profiles/system *";
-            options = ["NOPASSWD"];
-          }
-          {
-            command = "/nix/store/*/bin/switch-to-configuration *";
-            options = ["NOPASSWD" "SETENV"];
-          }
-          {
-            command = "/run/current-system/sw/bin/journalctl --flush --rotate";
-            options = ["NOPASSWD"];
-          }
-          {
-            command = "/run/current-system/sw/bin/journalctl --vacuum-time=1s";
-            options = ["NOPASSWD"];
-          }
-          {
-            command = "/run/current-system/sw/bin/reboot \"\"";
-            options = ["NOPASSWD"];
-          }
-        ];
-      }
-    ];
-  };
+  security.sudo.wheelNeedsPassword = true;
 
   # Force Podman's rootless networking (pasta) to use the physical interface (ens18)
   # instead of host-level WireGuard (wg0), which lacks a default internet gateway.
