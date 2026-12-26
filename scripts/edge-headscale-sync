@@ -38,7 +38,7 @@ Options:
 Environment overrides:
   SSH_USER           SSH user running rootless Headscale (default: vops)
   PLATFORM_DIR       Base directory of nix-platform (default: /persist/storage/nix-platform)
-  NH_FLAKE           Flake directory (default: \$PLATFORM_DIR/nix-system-config)
+  NH_FLAKE           Flake directory (default: \$PLATFORM_DIR/nix-systems)
   NH_PRIVATE         Private config directory (default: \$PLATFORM_DIR/nix-private)
   REMOTE_ACL_PATH    Destination acl.json path on host (default: /home/vops/stacks/config/headscale/acl.json)
 
@@ -68,7 +68,7 @@ done
 
 HOST="${POSITIONAL[0]:-vps}"
 PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
-NH_FLAKE="${NH_FLAKE:-${PLATFORM_DIR}/nix-system-config}"
+NH_FLAKE="${NH_FLAKE:-${PLATFORM_DIR}/nix-systems}"
 NH_PRIVATE="${NH_PRIVATE:-${PLATFORM_DIR}/nix-private}"
 SSH_USER="${SSH_USER:-vops}"
 REMOTE_ACL_PATH="${REMOTE_ACL_PATH:-/home/vops/stacks/config/headscale/acl.json}"
@@ -78,8 +78,8 @@ NIX_OVERRIDES=(--override-input nix-private "path:${NH_PRIVATE}")
 if [ -d "${PLATFORM_DIR}/nix-quadlet-stacks" ]; then
   NIX_OVERRIDES+=(--override-input nix-quadlet-stacks "path:${PLATFORM_DIR}/nix-quadlet-stacks")
 fi
-if [ -d "${PLATFORM_DIR}/nix-system-modules" ]; then
-  NIX_OVERRIDES+=(--override-input nix-system-modules "path:${PLATFORM_DIR}/nix-system-modules")
+if [ -d "${PLATFORM_DIR}/nix-modules" ]; then
+  NIX_OVERRIDES+=(--override-input nix-modules "path:${PLATFORM_DIR}/nix-modules")
 fi
 
 echo "→ Evaluating Headscale ACL and guest users for '${HOST}'..."

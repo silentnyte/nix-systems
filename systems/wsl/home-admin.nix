@@ -23,12 +23,12 @@ in {
   };
 
   home.sessionPath = [
-    "${systemInfo.persistStorageDir}/nix-platform/nix-system-config/scripts"
+    "${systemInfo.persistStorageDir}/nix-platform/nix-systems/scripts"
   ];
 
   home.sessionVariables = {
     # CONFIG: Set local nix directories
-    NH_FLAKE = "${systemInfo.persistStorageDir}/nix-platform/nix-system-config";
+    NH_FLAKE = "${systemInfo.persistStorageDir}/nix-platform/nix-systems";
     NH_PRIVATE = "${systemInfo.persistStorageDir}/nix-platform/nix-private";
     PLATFORM_DIR = "${systemInfo.persistStorageDir}/nix-platform";
     SOPS_CONFIG = "${systemInfo.persistStorageDir}/nix-platform/nix-private/secrets/.sops.yaml";
@@ -62,7 +62,7 @@ in {
 
   # Automatically ensure git hooks and central configurations are installed
   home.activation.installGitHooks = lib.hm.dag.entryAfter ["writeBoundary"] ''
-    $DRY_RUN_CMD ${systemInfo.persistStorageDir}/nix-platform/nix-system-config/scripts/install-git-hooks
+    $DRY_RUN_CMD ${systemInfo.persistStorageDir}/nix-platform/nix-systems/scripts/install-git-hooks
   '';
 
   programs.ssh = {
@@ -132,7 +132,7 @@ in {
     pods-vps = "pod-ps vps";
 
     # Flake update & check
-    nfu = "nix flake update --flake path:$NH_FLAKE nix-system-modules hm-modules nix-quadlet-stacks nix-private";
+    nfu = "nix flake update --flake path:$NH_FLAKE nix-modules hm-modules nix-quadlet-stacks nix-private";
     nsf = "sync-flakes";
     nfc = "nix flake check --all-systems --keep-going --override-input nix-private git+file://$NH_PRIVATE";
 

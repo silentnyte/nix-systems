@@ -1,4 +1,4 @@
-# nix-system-config
+# nix-systems
 
 The central NixOS system configuration and deployment hub. This repository composes the custom system modules, Home Manager environments, rootless container stacks, and private system records into declarative target machine deployments.
 
@@ -10,7 +10,7 @@ See the [nix-platform README](../README.md) for the overall multi-repository arc
 
 - **Inputs**:
     - `nixpkgs` (NixOS and unstable channel).
-    - [nix-system-modules](../nix-system-modules/README.md) (host-level system services).
+    - [nix-modules](../nix-modules/README.md) (host-level system services).
     - [hm-modules](../hm-modules/README.md) (user environments and shared CLI tools).
     - [nix-quadlet-stacks](../nix-quadlet-stacks/README.md) (rootless Podman container stacks).
     - [sops-nix](https://github.com/Mic92/sops-nix) (runtime secret decryption).
@@ -98,7 +98,7 @@ Secret isolation follows the contract defined in [AGENTS.md §5](../AGENTS.md#5-
 ## Host Configuration Directory Layout
 
 ```text
-nix-system-config/
+nix-systems/
 ├── flake.nix                  # Composes flake inputs, systemsConfig, and nixosConfigurations
 ├── lib/
 │   └── default.nix            # Platform helper functions
@@ -139,7 +139,7 @@ Deploy systems directly using `nh` or `nixos-rebuild`:
 
 ```fish
 # Deploy to target host remotely via nh
-nh os switch /persist/storage/nix-platform/nix-system-config --target <hostname>
+nh os switch /persist/storage/nix-platform/nix-systems --target <hostname>
 
 # Deploy on the local machine
 nixos-rebuild switch --flake .#<hostname>

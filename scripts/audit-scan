@@ -8,13 +8,26 @@ import os
 import re
 from pathlib import Path
 
-STD_OPTS = {"enable", "settings", "adminUser", "grafanaDashboards", "openobserveDashboards"}
+STD_OPTS = {
+    "enable",
+    "settings",
+    "adminUser",
+    "grafanaDashboards",
+    "openobserveDashboards",
+}
 REPOS = [
     ("hmStacks", "nix-quadlet-stacks/quadlet-stacks"),
-    ("nsModules", "nix-system-modules/modules"),
+    ("nsModules", "nix-modules/modules"),
     ("hmModules", "hm-modules/modules"),
 ]
-EXCLUDED_COMMENT_DIRS = ("/template/", "Template/", "/_archive/", "/_examples/", "/_plans/", "/_tarowRef/")
+EXCLUDED_COMMENT_DIRS = (
+    "/template/",
+    "Template/",
+    "/_archive/",
+    "/_examples/",
+    "/_plans/",
+    "/_tarowRef/",
+)
 
 
 def strip_comments(text: str) -> str:
@@ -58,12 +71,11 @@ def strip_submodules(text: str) -> str:
 
 
 def collect_consumer_files(root: str, include_modules: bool = True) -> list[str]:
-    files = (
-        glob.glob(f"{root}/nix-system-config/systems/**/*.nix", recursive=True)
-        + glob.glob(f"{root}/nix-system-config/home/**/*.nix", recursive=True)
-    )
+    files = glob.glob(
+        f"{root}/nix-systems/systems/**/*.nix", recursive=True
+    ) + glob.glob(f"{root}/nix-systems/home/**/*.nix", recursive=True)
     if include_modules:
-        files += glob.glob(f"{root}/nix-system-config/modules/**/*.nix", recursive=True)
+        files += glob.glob(f"{root}/nix-systems/modules/**/*.nix", recursive=True)
     return sorted(files)
 
 
@@ -83,7 +95,11 @@ def scan_inventory(root: str, host_files: list[str]) -> None:
     host_texts = [strip_comments(Path(hf).read_text()) for hf in host_files]
     for ns_prefix, rel_base in REPOS:
         dirs = glob.glob(f"{root}/{rel_base}/*/default.nix")
-        names = sorted(os.path.basename(os.path.dirname(p)) for p in dirs if "template" not in p.lower())
+        names = sorted(
+            os.path.basename(os.path.dirname(p))
+            for p in dirs
+            if "template" not in p.lower()
+        )
         counts = {n: 0 for n in names}
         for txt in host_texts:
             blks = "\n".join(extract_blocks(txt, ns_prefix))
@@ -105,8 +121,12 @@ def scan_inventory(root: str, host_files: list[str]) -> None:
             flags += len(re.findall(r"\b(readOnly|visible|internal)\s*=", txt))
             for m in re.finditer(r"\b([A-Za-z0-9_]+File)\s*=\s*mkOption\b", txt):
                 rel = f"{os.path.relpath(f, root)}:{m.group(1)}"
-                (cfg_files if m.group(1).startswith("settings") else sops_files).append(rel)
-        print(f"{rel_base}: surface_flags={flags} secret_File={sops_files} settings_File={len(cfg_files)}")
+                (cfg_files if m.group(1).startswith("settings") else sops_files).append(
+                    rel
+                )
+        print(
+            f"{rel_base}: surface_flags={flags} secret_File={sops_files} settings_File={len(cfg_files)}"
+        )
 
 
 def scan_links(root: str) -> None:
@@ -119,7 +139,17 @@ def scan_links(root: str) -> None:
                 glob.glob(f"{root}/**/*.md", recursive=True)
                 + glob.glob(f"{root}/.agents/**/*.md", recursive=True)
             )
-            if not any(x in p for x in ("/_archive/", "/_examples/", "/_plans/", "/_review-", "/_tarowRef/", "/.git/"))
+            if not any(
+                x in p
+                for x in (
+                    "/_archive/",
+                    "/_examples/",
+                    "/_plans/",
+                    "/_review-",
+                    "/_tarowRef/",
+                    "/.git/",
+                )
+            )
         }
     )
     broken = []
@@ -129,7 +159,11 @@ def scan_links(root: str) -> None:
             tgt = m.group(1)
             if re.match(r"^[a-z]+:", tgt):
                 continue
-            resolved = tgt if tgt.startswith("/") else os.path.normpath(os.path.join(os.path.dirname(md), tgt))
+            resolved = (
+                tgt
+                if tgt.startswith("/")
+                else os.path.normpath(os.path.join(os.path.dirname(md), tgt))
+            )
             if not os.path.exists(resolved):
                 broken.append((os.path.relpath(md, root), tgt))
     print(f"checked_md={len(md_files)} broken_links={len(broken)} {broken}")
@@ -137,10 +171,12 @@ def scan_links(root: str) -> None:
 
 def scan_options(root: str, consumer_files: list[str]) -> None:
     print("=== PER-OPTION USAGE & BLOAT ===")
-    consumer_txt = "\n".join(strip_comments(Path(f).read_text()) for f in consumer_files)
+    consumer_txt = "\n".join(
+        strip_comments(Path(f).read_text()) for f in consumer_files
+    )
     hub_mod_txt = "\n".join(
         strip_comments(Path(f).read_text())
-        for f in glob.glob(f"{root}/nix-system-config/modules/**/*.nix", recursive=True)
+        for f in glob.glob(f"{root}/nix-systems/modules/**/*.nix", recursive=True)
     )
     all_leaf = [
         f
@@ -161,7 +197,11 @@ def scan_options(root: str, consumer_files: list[str]) -> None:
             if not mod_files:
                 continue
             mod_full_txt = "\n".join(leaf_txt_map[f] for f in mod_files)
-            peer_txt = hub_mod_txt + "\n" + "\n".join(t for f, t in leaf_txt_map.items() if not f.startswith(d))
+            peer_txt = (
+                hub_mod_txt
+                + "\n"
+                + "\n".join(t for f, t in leaf_txt_map.items() if not f.startswith(d))
+            )
             other_txt = consumer_txt + "\n" + peer_txt
             is_enabled_mod = bool(re.search(rf"\b{re.escape(mod)}\b", consumer_txt))
             custom_opts, unused_custom = [], []
@@ -173,20 +213,25 @@ def scan_options(root: str, consumer_files: list[str]) -> None:
                 head = t[opt_idx:]
                 cfg_m = re.search(r"(?m)^\s*config\s*=", head)
                 opt_sec = strip_submodules(head[: cfg_m.start()] if cfg_m else head)
-                for m in re.finditer(r"(?m)^\s*([A-Za-z0-9_-]+)\s*=\s*mk(?:Enable|Settings)?Option\b", opt_sec):
+                for m in re.finditer(
+                    r"(?m)^\s*([A-Za-z0-9_-]+)\s*=\s*mk(?:Enable|Settings)?Option\b",
+                    opt_sec,
+                ):
                     opt = m.group(1)
                     if opt in STD_OPTS or opt.startswith("imageVersion"):
                         continue
-                    if len(re.findall(rf"\b{re.escape(opt)}\b", mod_full_txt)) <= 1 and not re.search(
-                        rf"\b{re.escape(opt)}\b", peer_txt
-                    ):
+                    if len(
+                        re.findall(rf"\b{re.escape(opt)}\b", mod_full_txt)
+                    ) <= 1 and not re.search(rf"\b{re.escape(opt)}\b", peer_txt):
                         unreferenced.append(f"{os.path.relpath(f, root)}: {opt}")
                     if is_enabled_mod:
                         custom_opts.append(opt)
                         if not re.search(rf"\b{re.escape(opt)}\b", other_txt):
                             unused_custom.append(opt)
             if is_enabled_mod and (len(custom_opts) >= 8 or len(unused_custom) >= 4):
-                findings.append((len(unused_custom), len(custom_opts), mod, unused_custom))
+                findings.append(
+                    (len(unused_custom), len(custom_opts), mod, unused_custom)
+                )
         findings.sort(reverse=True)
         print(f"[{ns_prefix}]")
         for u, tot, mod, ulist in findings:
@@ -211,7 +256,10 @@ def scan_comments(root: str) -> None:
                 else:
                     if (
                         len(run) >= 4
-                        and not any(l[1].startswith(("# >", "# ===", "# @", "# Example")) for l in run)
+                        and not any(
+                            l[1].startswith(("# >", "# ===", "# @", "# Example"))
+                            for l in run
+                        )
                         and any(k in l[1] for l in run for k in ("=", "./", ";", "{"))
                     ):
                         print(f"{os.path.relpath(p, root)}:{run[0][0]}-{run[-1][0]}")
@@ -219,7 +267,9 @@ def scan_comments(root: str) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Static audit scanner for the nix-platform workspace.")
+    parser = argparse.ArgumentParser(
+        description="Static audit scanner for the nix-platform workspace."
+    )
     parser.add_argument(
         "--only",
         nargs="+",
@@ -233,10 +283,18 @@ def main() -> None:
         help="Path to the nix-platform workspace root.",
     )
     args = parser.parse_args()
-    selected = {"inventory", "links", "options", "comments"} if "all" in args.only else set(args.only)
+    selected = (
+        {"inventory", "links", "options", "comments"}
+        if "all" in args.only
+        else set(args.only)
+    )
 
     host_files = collect_consumer_files(args.root, include_modules=False)
-    consumer_files = collect_consumer_files(args.root, include_modules=True) if "options" in selected else []
+    consumer_files = (
+        collect_consumer_files(args.root, include_modules=True)
+        if "options" in selected
+        else []
+    )
 
     if "inventory" in selected:
         scan_inventory(args.root, host_files)

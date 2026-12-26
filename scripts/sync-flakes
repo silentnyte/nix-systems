@@ -77,8 +77,8 @@ for arg in "$@"; do
 done
 
 PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
-LEAF_DIRS=(hm-modules nix-system-modules nix-quadlet-stacks)
-HUB_DIR="nix-system-config"
+LEAF_DIRS=(hm-modules nix-modules nix-quadlet-stacks)
+HUB_DIR="nix-systems"
 SHARED_INPUTS=(nixpkgs nixpkgs-unstable home-manager quadlet-nix)
 
 if ! command -v jq >/dev/null 2>&1; then
@@ -124,8 +124,8 @@ sync_leaf_shared_inputs() {
 }
 
 # Ensure pre-commit hooks are installed across all repos
-if [ -x "$PLATFORM_DIR/nix-system-config/scripts/install-git-hooks" ]; then
-  "$PLATFORM_DIR/nix-system-config/scripts/install-git-hooks"
+if [ -x "$PLATFORM_DIR/nix-systems/scripts/install-git-hooks" ]; then
+  "$PLATFORM_DIR/nix-systems/scripts/install-git-hooks"
 fi
 
 if [ "$MODE" = "full" ]; then
@@ -162,7 +162,7 @@ echo -e "${BLUE}=== Aligning shared leaf inputs to hub lockfile ===${NC}"
 sync_leaf_shared_inputs
 
 echo ""
-echo -e "${BLUE}=== Updating hub flake lock (nix-system-config) ===${NC}"
+echo -e "${BLUE}=== Updating hub flake lock (nix-systems) ===${NC}"
 HUB_INPUTS=("${LEAF_DIRS[@]}")
 if [ -d "$PLATFORM_DIR/nix-private" ]; then
   if [ -d "$PLATFORM_DIR/nix-private/.git" ]; then

@@ -24,7 +24,7 @@
     "disko": {
       "inputs": {
         "nixpkgs": [
-          "nix-system-modules",
+          "nix-modules",
           "nixpkgs"
         ]
       },
@@ -127,8 +127,8 @@
         ]
       },
       "locked": {
-        "lastModified": 1798304872,
-        "narHash": "sha256-OgwN0uZjMesE/nPCJa+H+VOYex9vU8eqZuzHxKgZV1U=",
+        "lastModified": 1798307308,
+        "narHash": "sha256-0eKk1ybeekAdp1w3KkqFa3MNNz/S+f/95n6YoETHgIo=",
         "path": "/persist/storage/nix-platform/hm-modules",
         "type": "path"
       },
@@ -196,6 +196,31 @@
         "type": "github"
       }
     },
+    "nix-modules": {
+      "inputs": {
+        "disko": "disko",
+        "impermanence": [
+          "impermanence"
+        ],
+        "nixos-vscode-server": "nixos-vscode-server",
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "quadlet-nix": [
+          "quadlet-nix"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798307308,
+        "narHash": "sha256-hOdu/gcakKO8cTKwNdvbUgrtBYW9mtFmA5H/q9jfgeg=",
+        "path": "/persist/storage/nix-platform/nix-modules",
+        "type": "path"
+      },
+      "original": {
+        "path": "/persist/storage/nix-platform/nix-modules",
+        "type": "path"
+      }
+    },
     "nix-private": {
       "flake": false,
       "locked": {
@@ -225,38 +250,13 @@
         ]
       },
       "locked": {
-        "lastModified": 1798304872,
-        "narHash": "sha256-6pBeu8vvQK9ppYmQuC95N8/m1hXtFLkltKATJfyTspQ=",
+        "lastModified": 1798307308,
+        "narHash": "sha256-Kh7TgZXRAO6ef/wrLWrxRoT2UkQOh73JCXXjdEFukjM=",
         "path": "/persist/storage/nix-platform/nix-quadlet-stacks",
         "type": "path"
       },
       "original": {
         "path": "/persist/storage/nix-platform/nix-quadlet-stacks",
-        "type": "path"
-      }
-    },
-    "nix-system-modules": {
-      "inputs": {
-        "disko": "disko",
-        "impermanence": [
-          "impermanence"
-        ],
-        "nixos-vscode-server": "nixos-vscode-server",
-        "nixpkgs": [
-          "nixpkgs"
-        ],
-        "quadlet-nix": [
-          "quadlet-nix"
-        ]
-      },
-      "locked": {
-        "lastModified": 1798304872,
-        "narHash": "sha256-CqkQcOHz/NxIpe034Tb9Rc6C7jWWsJsdHKMUZxuWZy4=",
-        "path": "/persist/storage/nix-platform/nix-system-modules",
-        "type": "path"
-      },
-      "original": {
-        "path": "/persist/storage/nix-platform/nix-system-modules",
         "type": "path"
       }
     },
@@ -391,9 +391,9 @@
         "hm-modules": "hm-modules",
         "home-manager": "home-manager",
         "impermanence": "impermanence",
+        "nix-modules": "nix-modules",
         "nix-private": "nix-private",
         "nix-quadlet-stacks": "nix-quadlet-stacks",
-        "nix-system-modules": "nix-system-modules",
         "nixos-wsl": "nixos-wsl",
         "nixpkgs": "nixpkgs",
         "nixpkgs-unstable": "nixpkgs-unstable",

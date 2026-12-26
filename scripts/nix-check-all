@@ -7,8 +7,8 @@
 #   (Alias: nca)
 #
 # Underlying commands executed:
-#   1. deadnix nix-system-config hm-modules nix-system-modules nix-quadlet-stacks
-#   2. For each repo directory (nix-system-config, hm-modules, nix-system-modules, nix-quadlet-stacks):
+#   1. deadnix nix-systems hm-modules nix-modules nix-quadlet-stacks
+#   2. For each repo directory (nix-systems, hm-modules, nix-modules, nix-quadlet-stacks):
 #      - statix check --config ./statix.toml .
 #      - nix flake check --all-systems -L
 #
@@ -21,7 +21,7 @@ GREEN='\033[0;32m'
 NC='\033[0m'
 
 PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
-DIRS=(nix-system-config hm-modules nix-system-modules nix-quadlet-stacks)
+DIRS=(nix-systems hm-modules nix-modules nix-quadlet-stacks)
 
 FAILED=0
 

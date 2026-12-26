@@ -30,23 +30,23 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nix-quadlet-stacks = {
-      # url = "github:silentnyte/nix-quadlet-stacks";
+      # url = "github:xxx/nix-quadlet-stacks";
       url = "path:/persist/storage/nix-platform/nix-quadlet-stacks";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.home-manager.follows = "home-manager";
       inputs.quadlet-nix.follows = "quadlet-nix";
     };
     hm-modules = {
-      # url = "github:silentnyte/hm-modules";
+      # url = "github:xxx/hm-modules";
       url = "path:/persist/storage/nix-platform/hm-modules";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.nixpkgs-unstable.follows = "nixpkgs-unstable";
       inputs.home-manager.follows = "home-manager";
       inputs.quadlet-nix.follows = "quadlet-nix";
     };
-    nix-system-modules = {
-      # url = "github:silentnyte/nix-system-modules";
-      url = "path:/persist/storage/nix-platform/nix-system-modules";
+    nix-modules = {
+      # url = "github:xxx/nix-modules";
+      url = "path:/persist/storage/nix-platform/nix-modules";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.impermanence.follows = "impermanence";
       inputs.quadlet-nix.follows = "quadlet-nix";
@@ -126,7 +126,7 @@
             ./modules/sops
             ./modules/users
             ./systems/system-common.nix
-            inputs.nix-system-modules.nixosModules.default
+            inputs.nix-modules.nixosModules.default
             systemConfig
           ]
           ++ lib.lists.optionals (systemInfo.users != []) [

@@ -11,12 +11,12 @@ BLUE='\033[0;34m'
 NC='\033[0m'
 
 PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
-HOOK_SCRIPT="${PLATFORM_DIR}/nix-system-config/scripts/git-pre-commit-privacy"
+HOOK_SCRIPT="${PLATFORM_DIR}/nix-systems/scripts/git-pre-commit-privacy"
 REPOS=(
   "."
-  "nix-system-config"
+  "nix-systems"
   "hm-modules"
-  "nix-system-modules"
+  "nix-modules"
   "nix-quadlet-stacks"
   "nix-private"
 )

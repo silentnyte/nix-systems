@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Shared host address resolution helpers for nix-system-config scripts.
+# Shared host address resolution helpers for nix-systems scripts.
 # Source from sibling scripts:
 #   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 #   source "${SCRIPT_DIR}/lib/resolve-host.sh"
@@ -75,7 +75,7 @@ get_system_attr() {
 
   # 3. Fallback to nix eval for computed expressions
   if [ -z "$val" ] && command -v nix >/dev/null 2>&1; then
-    local flake_dir="${NH_FLAKE:-${PLATFORM_DIR:-/persist/storage/nix-platform}/nix-system-config}"
+    local flake_dir="${NH_FLAKE:-${PLATFORM_DIR:-/persist/storage/nix-platform}/nix-systems}"
     if [ -f "${flake_dir}/flake.nix" ]; then
       val=$(nix eval --raw --impure --expr "(import ${sys_info_file} { lib = (builtins.getFlake \"path:${flake_dir}\").inputs.nixpkgs.lib; usersInfo = {}; }).${host}.${attr}" 2>/dev/null || true)
     fi

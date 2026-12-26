@@ -54,7 +54,7 @@ jobs:
                   nix flake check --keep-going \
                     --override-input nix-quadlet-stacks "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-quadlet-stacks" \
                     --override-input hm-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/hm-modules" \
-                    --override-input nix-system-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-system-modules" \
+                    --override-input nix-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-modules" \
                     --override-input nix-private path:./private
 
     build-systems:
@@ -77,6 +77,6 @@ jobs:
                   nix build .#nixosConfigurations.${{ matrix.host }}.config.system.build.toplevel \
                     --override-input nix-quadlet-stacks "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-quadlet-stacks" \
                     --override-input hm-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/hm-modules" \
-                    --override-input nix-system-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-system-modules" \
+                    --override-input nix-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-modules" \
                     --override-input nix-private path:./private \
                     --dry-run
