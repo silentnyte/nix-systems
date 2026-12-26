@@ -9,6 +9,8 @@
   ...
 }: let
   hfTokenPath = config.sops.secrets."llama-cpp/hf_token".path;
+  renovateTokenPath = config.sops.secrets."forgejo/renovate_token".path;
+  renovateGithubTokenPath = config.sops.secrets."forgejo/github_token".path;
 in {
   imports = [
     ../../home/home-admin.nix # Import base admin config
@@ -33,16 +35,28 @@ in {
     SOPS_AGE_KEY_FILE = "${systemInfo.persistStorageDir}/nix-platform/nix-private/secrets/keys.txt";
   };
 
-  # Load HF_TOKEN from sops-nix at shell init so the secret never enters /nix/store
+  # Load tokens from sops-nix at shell init so secrets never enter /nix/store
   programs.fish.shellInit = ''
     if test -r ${hfTokenPath}
       set -gx HF_TOKEN (string trim < ${hfTokenPath})
+    end
+    if test -r ${renovateTokenPath}
+      set -gx RENOVATE_TOKEN (string trim < ${renovateTokenPath})
+    end
+    if test -r ${renovateGithubTokenPath}
+      set -gx RENOVATE_GITHUB_COM_TOKEN (string trim < ${renovateGithubTokenPath})
     end
   '';
 
   programs.bash.initExtra = ''
     if [ -r "${hfTokenPath}" ]; then
       export HF_TOKEN="$(tr -d '\r\n' < "${hfTokenPath}")"
+    fi
+    if [ -r "${renovateTokenPath}" ]; then
+      export RENOVATE_TOKEN="$(tr -d '\r\n' < "${renovateTokenPath}")"
+    fi
+    if [ -r "${renovateGithubTokenPath}" ]; then
+      export RENOVATE_GITHUB_COM_TOKEN="$(tr -d '\r\n' < "${renovateGithubTokenPath}")"
     fi
   '';
 

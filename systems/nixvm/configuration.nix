@@ -47,9 +47,11 @@
   modules.sops.sopsFiles = [
     "apps-vops/apps-internal.yaml"
     "apps-vops/apps-apps.yaml"
-    "apps-vops/oidc-apps.yaml"
+    "apps-vops/apps-forgejo.yaml"
     "apps-vops/apps-iot.yaml"
     "apps-vops/apps-observe.yaml"
+
+    "apps-vops/oidc-apps.yaml"
     "apps-vops/oidc-observe.yaml"
   ];
 

@@ -64,9 +64,12 @@
   # CONFIG: Sops Secret Files
   modules.sops.sopsFiles = [
     "apps-vops/apps-apps.yaml"
+    "apps-vops/apps-forgejo.yaml"
   ];
-  # Allow admin (primary group users) to read llama-cpp/hf_token alongside vops
+  # Allow admin (primary group users) to read selected tokens alongside vops
   sops.secrets."llama-cpp/hf_token".mode = lib.mkForce "0440";
+  sops.secrets."forgejo/renovate_token".mode = lib.mkForce "0440";
+  sops.secrets."forgejo/github_token".mode = lib.mkForce "0440";
 
   # CONFIG: Enable NixOS System Modules
   nsModules = {

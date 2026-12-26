@@ -2,6 +2,7 @@
   systemInfo,
   systemsConfig,
   config,
+  pkgs,
   lib,
   inputs,
   usersInfo,
@@ -98,6 +99,15 @@ in {
       lfsJwtSecret = config.sops.secrets."forgejo/lfs_jwt_secret".path;
       secretKey = config.sops.secrets."forgejo/secret_key".path;
       internalToken = config.sops.secrets."forgejo/internal_token".path;
+      actionsSecrets = {
+        apiToken = config.sops.secrets."forgejo/home_lab_api_token".path;
+        orgs.home-lab = {
+          NTFY_BASE_URL = pkgs.writeText "ntfy-base-url" "https://ntfy.${systemInfo.domain}";
+          NTFY_TOKEN = config.sops.secrets."ntfy/ntfy_alert_token".path;
+          RENOVATE_TOKEN = config.sops.secrets."forgejo/renovate_token".path;
+          GITHUB_COM_TOKEN = config.sops.secrets."forgejo/github_token".path;
+        };
+      };
       oidc = {
         enable = true;
         clientSecret = config.sops.secrets."forgejo/oidc_client_secret".path;

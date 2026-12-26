@@ -100,11 +100,13 @@
     "apps-vops/apps-internal.yaml"
     "apps-vops/apps-apps.yaml"
     "apps-vops/apps-auth.yaml"
+    "apps-vops/apps-forgejo.yaml"
     "apps-vops/apps-iot.yaml"
     "apps-vops/apps-passwords.yaml"
 
     "apps-vops/oidc-apps.yaml"
     "apps-vops/oidc-auth.yaml"
+    "apps-vops/oidc-forgejo.yaml"
     "apps-vops/oidc-default.yaml"
     "apps-vops/oidc-edge.yaml"
     "apps-vops/oidc-observe.yaml"
