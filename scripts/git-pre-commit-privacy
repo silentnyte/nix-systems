@@ -34,22 +34,38 @@ FAILED=0
 # Pattern definitions
 AGE_KEY_PATTERN="AGE-SECRET-KEY-1[0-9A-Z]{58}"
 
-# Locate privacy patterns file in nix-private
-PATTERNS_FILE="${NH_PRIVATE:-${REPO_ROOT}/../nix-private}/.privacy-patterns"
-if [ ! -f "$PATTERNS_FILE" ]; then
-  PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
-  PATTERNS_FILE="${PLATFORM_DIR}/nix-private/.privacy-patterns"
+# Locate privacy denylist and allowlist files in nix-private
+PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
+PRIMARY_PRIVACY_DIR="${NH_PRIVATE:-${REPO_ROOT}/../nix-private}"
+
+DENYLIST_FILE="${PRIMARY_PRIVACY_DIR}/.privacy-denylist"
+if [ ! -f "$DENYLIST_FILE" ]; then
+  DENYLIST_FILE="${PLATFORM_DIR}/nix-private/.privacy-denylist"
 fi
 
-PRIVACY_PATTERNS=()
-if [ -f "$PATTERNS_FILE" ]; then
-  while IFS= read -r line || [ -n "$line" ]; do
-    line="$(echo "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-    if [ -n "$line" ] && [[ ! "$line" =~ ^# ]]; then
-      PRIVACY_PATTERNS+=("$line")
-    fi
-  done < "$PATTERNS_FILE"
+ALLOWLIST_FILE="${PRIMARY_PRIVACY_DIR}/.privacy-allowlist"
+if [ ! -f "$ALLOWLIST_FILE" ]; then
+  ALLOWLIST_FILE="${PLATFORM_DIR}/nix-private/.privacy-allowlist"
 fi
+
+load_patterns() {
+  local file="$1"
+  local -n out="$2"
+  out=()
+  if [ -f "$file" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      line="$(echo "$line" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+      if [ -n "$line" ] && [[ ! "$line" =~ ^# ]]; then
+        out+=("$line")
+      fi
+    done < "$file"
+  fi
+}
+
+DENYLIST_PATTERNS=()
+ALLOWLIST_PATTERNS=()
+load_patterns "$DENYLIST_FILE" DENYLIST_PATTERNS
+load_patterns "$ALLOWLIST_FILE" ALLOWLIST_PATTERNS
 
 for file in $STAGED_FILES; do
   DIFF=$(git diff --cached -U0 "$file" | grep -E "^\+[^+]" || true)
@@ -58,23 +74,39 @@ for file in $STAGED_FILES; do
   fi
 
   # Check for raw Age secret keys across all repos
-  if echo "$DIFF" | rg --pcre2 -q "$AGE_KEY_PATTERN"; then
+  if printf '%s\n' "$DIFF" | rg --pcre2 -q "$AGE_KEY_PATTERN"; then
     echo -e "${RED}[PRIVACY HOOK ERROR] Raw Age private key detected in staged changes in '${file}'!${NC}" >&2
-    echo "$DIFF" | rg --pcre2 "$AGE_KEY_PATTERN" >&2
+    printf '%s\n' "$DIFF" | rg --pcre2 "$AGE_KEY_PATTERN" >&2
     FAILED=1
   fi
 
   # If not in nix-private, enforce privacy leak prevention rules
-  if [ "$IS_PRIVATE" -eq 0 ] && [ ${#PRIVACY_PATTERNS[@]} -gt 0 ]; then
+  if [ "$IS_PRIVATE" -eq 0 ] && [ ${#DENYLIST_PATTERNS[@]} -gt 0 ]; then
     # Skip rule definitions, review audits, and configuration files where patterns are documented
-    if [[ "$file" =~ ^\.agents/rules/ ]] || [[ "$file" =~ ^_review- ]] || [[ "$file" =~ \.privacy-patterns$ ]] || [[ "$file" =~ \.gitleaks\.toml$ ]]; then
+    if [[ "$file" =~ ^\.agents/rules/ ]] || [[ "$file" =~ ^_review- ]] || [[ "$file" =~ \.privacy-(denylist|allowlist)$ ]] || [[ "$file" =~ \.gitleaks\.toml$ ]]; then
       continue
     fi
 
-    for pat in "${PRIVACY_PATTERNS[@]}"; do
-      if echo "$DIFF" | rg --pcre2 -q "$pat"; then
+    # Scrub allowlist matches with a space so adjacent tokens cannot merge
+    FILTERED_DIFF="$DIFF"
+    if [ ${#ALLOWLIST_PATTERNS[@]} -gt 0 ]; then
+      for allow in "${ALLOWLIST_PATTERNS[@]}"; do
+        if OUT=$(printf '%s\n' "$FILTERED_DIFF" | rg --pcre2 --passthru --replace ' ' "$allow"); then
+          FILTERED_DIFF="$OUT"
+        else
+          rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo -e "${RED}[PRIVACY HOOK ERROR] Invalid allowlist pattern in '${ALLOWLIST_FILE}': ${allow}${NC}" >&2
+            FAILED=1
+          fi
+        fi
+      done
+    fi
+
+    for pat in "${DENYLIST_PATTERNS[@]}"; do
+      if printf '%s\n' "$FILTERED_DIFF" | rg --pcre2 -q "$pat"; then
         echo -e "${RED}[PRIVACY HOOK ERROR] Forbidden pattern detected in staged changes in '${file}'!${NC}" >&2
-        echo "$DIFF" | rg --pcre2 "$pat" >&2
+        printf '%s\n' "$FILTERED_DIFF" | rg --pcre2 "$pat" >&2
         FAILED=1
       fi
     done
