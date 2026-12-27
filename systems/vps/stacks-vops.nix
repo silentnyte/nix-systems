@@ -54,8 +54,6 @@ in {
     crowdsec = {
       enable = true;
       acquis.enable = true;
-      # firewallBouncer requires debian based version to read host journal
-      imageVersion = "v1.8.1-debian";
       firewallBouncer = {
         enable = true;
         key = config.sops.secrets."crowdsec/bouncer_key_firewall".path;
