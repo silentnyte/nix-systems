@@ -105,7 +105,7 @@ in {
           NTFY_BASE_URL = pkgs.writeText "ntfy-base-url" "https://ntfy.${systemInfo.domain}";
           NTFY_TOKEN = config.sops.secrets."ntfy/ntfy_alert_token".path;
           RENOVATE_TOKEN = config.sops.secrets."forgejo/renovate_token".path;
-          GITHUB_COM_TOKEN = config.sops.secrets."forgejo/github_token".path;
+          RENOVATE_GITHUB_COM_TOKEN = config.sops.secrets."forgejo/github_token".path;
         };
       };
       oidc = {
