@@ -2,6 +2,7 @@
 {
   inputs,
   lib,
+  systemInfo,
   ...
 }:
 with lib; {
@@ -149,5 +150,26 @@ with lib; {
     #   enable = true;
     #   package = pkgs.nix-ld-rs;
     # };
+  };
+
+  # Hub defaults for standalone nix-modules options
+  nsModules = {
+    nsPersistence = {
+      state.dir = mkDefault systemInfo.persistStateDir;
+      storage.dir = mkDefault systemInfo.persistStorageDir;
+      media.dir = mkDefault systemInfo.persistMediaDir;
+      users = mkDefault systemInfo.users;
+      stacks.users = mkDefault ["vops"];
+    };
+    nsTailscale.loginServer = mkIf ((systemInfo.domain or null) != null) (
+      mkDefault "https://hs.${systemInfo.domain}"
+    );
+    # Normal priority so containerSubnet merges with nsNodeExporter's base loopback/bridge CIDRs (mkForce replaces all)
+    nsNodeExporter.internalAllowedRanges =
+      optional ((systemInfo.containerSubnet or null) != null)
+      "${systemInfo.containerSubnet}.0/24";
+    nsWireguardHost.ips = mkIf ((systemInfo.wgIP or null) != null) (
+      mkDefault ["${systemInfo.wgIP}/24"]
+    );
   };
 }

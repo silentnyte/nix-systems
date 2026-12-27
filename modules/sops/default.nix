@@ -117,7 +117,7 @@ in {
         keyFile = null;
         # Prefer persisted SSH host key so setupSecretsForUsers (neededForUsers) succeeds before impermanence bind-mounts /etc/ssh
         sshKeyPaths =
-          optional (config.nsModules.nsPersistence.enable && config.nsModules.nsPersistence.enableImpermanence)
+          optional ((config.nsModules.nsPersistence.enable or false) && (config.nsModules.nsPersistence.enableImpermanence or false))
           "${systemInfo.persistStateDir}/etc/ssh/ssh_host_ed25519_key"
           ++ ["/etc/ssh/ssh_host_ed25519_key"];
       };

@@ -38,6 +38,7 @@ in {
   in
     {
       uid = mkDefault u.uid;
+      home = mkDefault "${systemInfo.homeRootDir}/${username}";
       description = mkDefault u.displayName;
       isNormalUser = mkDefault u.nixosDefaults.isNormalUser;
       extraGroups = mkDefault u.nixosDefaults.extraGroups;

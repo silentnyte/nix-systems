@@ -93,7 +93,7 @@ in {
     forgejo = {
       enable = true;
       sshPort = "2222";
-      adminProvisioning.password = config.sops.secrets."forgejo/admin_password".path;
+      adminProvisioning.adminPassword = config.sops.secrets."forgejo/admin_password".path;
       dbPassword = config.sops.secrets."forgejo/db_password".path;
       jwtSecret = config.sops.secrets."forgejo/jwt_secret".path;
       lfsJwtSecret = config.sops.secrets."forgejo/lfs_jwt_secret".path;

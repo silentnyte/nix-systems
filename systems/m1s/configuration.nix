@@ -121,8 +121,28 @@
 
     nsPersistence = {
       enable = true;
-      extraDirectories = [
+      media.enable = true;
+      # Move high-wear / burst writes off soldered eMMC onto NVMe (@state).
+      state.directories = [
         "/etc/NetworkManager/system-connections"
+        {
+          directory = "/var/log/journal";
+          user = "root";
+          group = "systemd-journal";
+          mode = "2755";
+        }
+        {
+          directory = "/tmp";
+          user = "root";
+          group = "root";
+          mode = "1777";
+        }
+        {
+          directory = "/var/tmp";
+          user = "root";
+          group = "root";
+          mode = "1777";
+        }
       ];
     };
 
@@ -153,29 +173,6 @@
     # Required for Antigravity AI / VS Code server (enables nix-ld and auto-fix patching for .antigravity-ide-server)
     nsVscodeServer.enable = true;
   };
-
-  # Move high-wear / burst writes off soldered eMMC onto NVMe (@state).
-  # Declared directly via impermanence (not nsPersistence.extraDirectories) to preserve exact group/mode bits.
-  environment.persistence."${systemInfo.persistStateDir}".directories = [
-    {
-      directory = "/var/log/journal";
-      user = "root";
-      group = "systemd-journal";
-      mode = "2755";
-    }
-    {
-      directory = "/tmp";
-      user = "root";
-      group = "root";
-      mode = "1777";
-    }
-    {
-      directory = "/var/tmp";
-      user = "root";
-      group = "root";
-      mode = "1777";
-    }
-  ];
 
   # Permissions Fix for Podman on Btrfs
   # This ensures Btrfs can delete subvolumes without sudo

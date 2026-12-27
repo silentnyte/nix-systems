@@ -149,9 +149,9 @@ def clean_type(t):
     t_clean = re.sub(r"\s+", " ", t_clean).strip()
     t_clean = t_clean.replace("types.", "").replace("lib.types.", "")
     if "submodule" in t_clean:
-        if "listOf" in t_clean or "list of" in t_clean:
+        if t_clean.startswith(("list of", "listOf")):
             return "listOf submodule"
-        elif "attrsOf" in t_clean or "attribute set of" in t_clean:
+        elif t_clean.startswith(("attribute set of", "attrsOf")):
             return "attrsOf submodule"
         else:
             return "submodule"

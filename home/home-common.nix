@@ -1,4 +1,5 @@
 {
+  config,
   lib,
   osConfig ? {},
   hmUser ? {},
@@ -16,5 +17,22 @@
     home.file.".ssh/id_ed25519.pub" = lib.mkIf (hmUser ? sshPublicKey && hmUser.sshPublicKey != "") {
       text = "${hmUser.sshPublicKey}\n";
     };
+
+    # Hub defaults for standalone hm-modules options
+    hmModules = {
+      hmGit = {
+        userName = lib.mkIf (hmUser ? userName) (lib.mkDefault hmUser.userName);
+        email = lib.mkIf (hmUser ? gitEmail || hmUser ? email) (lib.mkDefault (hmUser.gitEmail or hmUser.email));
+      };
+      hmPodman.enableService = lib.mkDefault (!(osConfig.nsModules.nsPodman.enable or false));
+    };
+
+    warnings =
+      lib.optional (
+        (osConfig.nsModules.nsPodman.enable or false)
+        && (config.hmModules.hmPodman.enable or false)
+        && (config.hmModules.hmPodman.enableService or false)
+      )
+      "hmModules.hmPodman.enableService is enabled while nsModules.nsPodman.enable is active on the host; Home Manager's services.podman will shadow NixOS's /etc/systemd/user/podman.{socket,service}.";
   };
 }

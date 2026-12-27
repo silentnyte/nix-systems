@@ -22,6 +22,17 @@
     gatewayIPv6 = "fd00:0000:0001:1::1";
     ulaPrefix = "fd00:0000:0001";
     wgSubnet = "10.0.100";
+    internalCIDRs = [
+      "10.0.1.0/24"
+      "fd00:0000:0001:1::/64"
+    ];
+    trustedSiteCIDRs = [
+      "10.0.0.0/16"
+      "fd00:0000:0001::/48"
+    ];
+    reverseDnsZones = [
+      "0.10.in-addr.arpa"
+    ];
   };
 
   rawSystems = {

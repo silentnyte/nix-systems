@@ -50,6 +50,11 @@
     inherit (dbHooks) readWritePaths;
   };
 in {
+  systemd.tmpfiles.rules = [
+    "d ${systemInfo.persistBackupDir} 0755 root root -"
+    "d ${systemInfo.persistBackupDir}/dumps 0750 vops users -"
+  ];
+
   services.borgbackup.jobs = {
     local =
       base
