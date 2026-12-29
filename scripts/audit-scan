@@ -223,7 +223,7 @@ def scan_options(root: str, consumer_files: list[str]) -> None:
                     opt_sec,
                 ):
                     opt = m.group(1)
-                    if opt in STD_OPTS or opt.startswith("imageVersion"):
+                    if opt in STD_OPTS:
                         continue
                     if len(
                         re.findall(rf"\b{re.escape(opt)}\b", mod_full_txt)
@@ -351,7 +351,10 @@ def scan_security(root: str) -> None:
                 "/stack-defaults.nix"
             ):
                 host_net.append(f"{rel}:{ln}")
-            if re.search(r'imageVersion.*=\s*"latest"', code):
+            if re.search(
+                r'(?:imageVersion.*=\s*"latest"|image\s*=\s*(?:mkDefault\s+)?"[^"]*:latest")',
+                code,
+            ):
                 latest_tags.append(f"{rel}:{ln}")
         for m in re.finditer(
             r"virtualisation\.quadlet\.networks\.([^{=\n]+)\s*=\s*\{", txt

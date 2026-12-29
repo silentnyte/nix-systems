@@ -16,7 +16,6 @@ repo_map = {
         "config_file": "systems/<host>/stacks-vops.nix",
         "common_options": {
             "enable",
-            "imageVersion",
             "port",
             "adminUser",
             "grafanaDashboards",
@@ -739,10 +738,8 @@ def main():
         snippet = f"{ns}.{item} = {{\n"
         snippet += "  enable = true;\n"
 
-        if repo_key == "quadlet-stacks":
-            snippet += '  imageVersion = "x.y.z"; # Replace with desired version tag\n'
-            if default_port:
-                snippet += f'  port = "{default_port}";\n'
+        if repo_key == "quadlet-stacks" and default_port:
+            snippet += f'  port = "{default_port}";\n'
 
         snippet += format_tree_example(option_tree, item, indent_level=1)
 
