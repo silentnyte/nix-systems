@@ -158,8 +158,10 @@ in {
 
     # Formatting and linting
     alejandra
+    basedpyright
     deadnix
     gitleaks
+    ruff
     unstable.statix
 
     # Build and debugging

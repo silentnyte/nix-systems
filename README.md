@@ -53,7 +53,7 @@ flowchart TD
     subgraph nixvm["nixvm — Telemetry & Media"]
         prometheus["Prometheus (Metrics)"]
         loki["Loki (Logs)"]
-        grafana["Grafana & OpenObserve"]
+        grafana["Grafana Dashboards"]
         gatus["Gatus Status Engine"]
         homepage["Homepage Dashboard"]
         jellyfin["Jellyfin Media"]
@@ -67,12 +67,13 @@ flowchart TD
     nixvm <-->|OIDC Auth / LDAP| authelia
     authelia -->|User Directory| lldap
     nixvm -. "DNS Resolution" .-> blocky
-    vps -. "DNS Resolution" .-> blocky
 
     alloy_vps -->|Metrics & Logs| prometheus
     alloy_vps -->|Logs| loki
     alloy_m1s -->|Metrics & Logs| prometheus
+    alloy_m1s -->|Logs| loki
     alloy_nixvm -->|Metrics & Logs| prometheus
+    alloy_nixvm -->|Logs| loki
 ```
 
 ---
@@ -138,8 +139,11 @@ For guidelines on sensitive data handling, see [AGENTS.md §2](../AGENTS.md#2-pr
 Deploy systems directly using `nh` or `nixos-rebuild`:
 
 ```fish
-# Deploy to target host remotely via nh
-nh os switch /persist/storage/nix-platform/nix-systems --target <hostname>
+# Deploy to remote host via helper (resolves tsIP -> .local -> hostIP)
+nh-remote <hostname>
+
+# Or run nh directly:
+nh os switch /persist/storage/nix-platform/nix-systems -H <hostname> --target-host admin@<host>
 
 # Deploy on the local machine
 nixos-rebuild switch --flake .#<hostname>
@@ -154,7 +158,9 @@ nixos-rebuild dry-build --flake .#<hostname>
 
 | Script                                                                                                        | Purpose                                                                                                                                                    |
 | :------------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`audit-firewall`](scripts/audit-firewall)                                                                    | Audits host nftables firewall rules and listening sockets across cluster hosts.                                                                            |
 | [`audit-scan`](scripts/audit-scan)                                                                            | Static workspace scanner for flake locks, consumer counts, `*File`/surface flags, option bloat/dead options, dead comments, and markdown links (`--only`). |
+| [`blocky-sync`](scripts/blocky-sync)                                                                          | Syncs generated Blocky DNS config updates without a full rebuild.                                                                                          |
 | [`gen-docs`](scripts/gen-docs)                                                                                | Auto-generates module/stack `README.md` docs and syncs leaf `README.md` summary tables.                                                                    |
 | [`nix-check-all`](scripts/nix-check-all)                                                                      | Runs `deadnix`, `statix`, and `nix flake check` across all platform repositories.                                                                          |
 | [`sync-flakes`](scripts/sync-flakes)                                                                          | Updates `flake.lock` inputs across leaf repositories and the hub (`-l` local, `-f` full).                                                                  |

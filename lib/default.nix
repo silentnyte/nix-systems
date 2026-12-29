@@ -1,43 +1,5 @@
-lib: pkgs: {
+lib: _pkgs: {
   myLib = with lib; rec {
-    # Flatten a nested attribute set into a single level with delimited keys
-    flattenAttrs = prefix: delim: attrs:
-      attrs
-      |> builtins.mapAttrs (
-        key: value: let
-          newPrefix =
-            if prefix == ""
-            then key
-            else "${prefix}${delim}${key}";
-        in
-          if builtins.isAttrs value
-          then flattenAttrs newPrefix delim value
-          else [newPrefix]
-      )
-      |> builtins.attrValues
-      |> builtins.concatLists;
-
-    # Convert YAML string to JSON (IFD warning: causes import-from-derivation)
-    fromYAML = yaml:
-      pkgs.runCommand "from-yaml"
-      {
-        inherit yaml;
-        allowSubstitutes = false;
-        preferLocalBuild = true;
-      }
-      ''
-        ${pkgs.remarshal}/bin/remarshal \
-          -if yaml \
-          -i <(echo "$yaml") \
-          -of json \
-          -o $out
-      ''
-      |> builtins.readFile
-      |> builtins.fromJSON;
-
-    # Read a YAML file and convert to Nix value
-    readYAML = path: fromYAML (builtins.readFile path);
-
     # Retrieve all Traefik hostnames mapped to their host's IP address from systemsConfig
     getTraefikHosts = systemsConfig: outputs: hostName: let
       hostIP = systemsConfig.${hostName}.hostIP;
@@ -165,7 +127,7 @@ lib: pkgs: {
       getSourceHM = sourceHost:
         outputs.nixosConfigurations.${sourceHost}.config.home-manager.users.vops;
 
-      # Process a single source host to extract its Authelia client configurations and access_control rules
+      # Process a single source host to extract its Authelia client configurations, OIDC authorization policies, and access_control rules
       processSourceHost = sourceHost: let
         hmConfig = getSourceHM sourceHost;
         autheliaCfg = hmConfig.hmStacks.authelia or {};
@@ -181,7 +143,7 @@ lib: pkgs: {
       # Merge all source clients
       mergedClients = foldl recursiveUpdate {} (map (r: r.clients) results);
 
-      # Merge all source settings
+      # Merge all source settings (carries remote stacks' identity_providers.oidc.authorization_policies)
       mergedSettings = foldl recursiveUpdate {} (map (r: r.settings) results);
 
       # Concatenate all remote authelia-ext access_control rule entries
@@ -378,9 +340,9 @@ lib: pkgs: {
 
       dumpScript = pkgs.writeShellScript "borg-db-dump" ''
         set -euo pipefail
-        # Dumps contain full application data; keep them root-only
+        # Dumps contain full application data; keep them root-only (enforce owner on existing dir too)
         umask 077
-        ${pkgs.coreutils}/bin/install -d -m 0700 ${escapeShellArg safeDumpDir}
+        ${pkgs.coreutils}/bin/install -d -o root -g root -m 0700 ${escapeShellArg safeDumpDir}
         rm -f ${escapeShellArg "${safeDumpDir}/${safePrefix}_"}*
         # No fallback UID: a wrong `user` must fail the backup, not silently skip dumps
         TARGET_UID=$(${pkgs.coreutils}/bin/id -u ${escapeShellArg safeUser})

@@ -1,11 +1,33 @@
 # ./systems/system-common.nix
 {
+  config,
   inputs,
   lib,
+  options,
   systemInfo,
   ...
 }:
-with lib; {
+with lib; let
+  hmUsers =
+    if options ? home-manager
+    then config.home-manager.users
+    else {};
+
+  wslSocketPorts = map (u: u.hmModules.hmPodman.wslSocketPort) (
+    filter (
+      u:
+        (u.hmModules.hmPodman.enable or false)
+        && (u.hmModules.hmPodman.enableWslSocket or false)
+    ) (attrValues hmUsers)
+  );
+in {
+  assertions = [
+    {
+      assertion = length wslSocketPorts == length (unique wslSocketPorts);
+      message = "Multiple Home Manager users have hmModules.hmPodman.enableWslSocket enabled on the same wslSocketPort (${concatMapStringsSep ", " toString wslSocketPorts}). Disable enableWslSocket or assign distinct ports.";
+    }
+  ];
+
   # Common system configuration
   system.stateVersion = mkDefault "26.11";
 
@@ -145,11 +167,6 @@ with lib; {
     # Enable shell support, bash is always enabled
     fish.enable = mkDefault true;
     zsh.enable = mkDefault true;
-
-    # nix-ld = {
-    #   enable = true;
-    #   package = pkgs.nix-ld-rs;
-    # };
   };
 
   # Hub defaults for standalone nix-modules options

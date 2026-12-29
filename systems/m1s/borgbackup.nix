@@ -52,7 +52,7 @@
 in {
   systemd.tmpfiles.rules = [
     "d ${systemInfo.persistBackupDir} 0755 root root -"
-    "d ${systemInfo.persistBackupDir}/dumps 0750 vops users -"
+    "d ${systemInfo.persistBackupDir}/dumps 0700 root root -"
   ];
 
   services.borgbackup.jobs = {

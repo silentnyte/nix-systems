@@ -16,7 +16,7 @@
     inherit pkgs config systemInfo;
     defaultService = "BorgBackup";
     defaultTag = "backup";
-    # Route through local Traefik (ntfy-edge) so X-Proxy-Signature is attached without hitting public DNS/Cloudflare
+    # Route through local Traefik (ntfy-edge) over mTLS without hitting public DNS/Cloudflare
     extraResolveScript = ''
       RESOLVE_ARG=(--resolve "ntfy.${systemInfo.domain}:443:127.0.0.1")
     '';
@@ -52,7 +52,7 @@
 in {
   systemd.tmpfiles.rules = [
     "d ${systemInfo.persistBackupDir} 0755 root root -"
-    "d ${systemInfo.persistBackupDir}/dumps 0750 vops users -"
+    "d ${systemInfo.persistBackupDir}/dumps 0700 root root -"
   ];
 
   services.borgbackup.jobs = {

@@ -228,14 +228,19 @@ in {
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
       # Mirror nsTailscale.peerRules: pin only the admin workstation Tailscale /32 (never 100.64.0.0/10 or vps.tsIP)
       internalAllowedRanges = ["${systemsConfig.wsl.tsIP}/32"];
-      # extraDynamicConfig = outputs.nixosConfigurations.vps.config."home-manager".users.vops.hmStacks.traefik.dynamicConfigExport;
       proxyValidation = {
         enable = true;
-        secret = config.sops.secrets."traefik/edge_proxy_signature".path;
         edgeIP = systemsConfig.vps.tsIP;
-        services = myLib.getEdgeValidationServices {
-          inherit systemInfo;
-        };
+        services =
+          lib.recursiveUpdate
+          (myLib.getEdgeValidationServices {
+            inherit systemInfo;
+          })
+          {
+            # Machine-to-machine telemetry pushes authenticate via mTLS only (Alloy cannot follow Authelia redirects)
+            loki.skipMiddlewares = ["authelia"];
+            prometheus.skipMiddlewares = ["authelia"];
+          };
         mtls = {
           enable = true;
           caCert = config.sops.secrets."traefik/edge_mtls_ca".path;

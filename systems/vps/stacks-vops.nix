@@ -70,13 +70,6 @@ in {
       };
       agentUsername = config.sops.secrets."crowdsec/agent_username".path;
       agentPassword = config.sops.secrets."crowdsec/agent_password".path;
-      # lapiHost = "${systemsConfig.m1s.containerSubnet}.12:8080";
-      # lapiScheme = "http";
-      # remoteAgent = {
-      #   enable = true;
-      #   lapiKey = config.sops.secrets."crowdsec/lapi_key".path;
-      #   # lapiCert = ; # TODO(crowdsec): path to TLS cert
-      # };
     };
 
     headscale = {
@@ -104,17 +97,12 @@ in {
       acmeChallenge = "dns";
       edgeIngress = {
         enable = true;
-        proxyAuth = {
-          enable = true;
-          secret = config.sops.secrets."traefik/edge_proxy_signature".path;
-        };
         mtls = {
           enable = true;
           clientCert = config.sops.secrets."traefik/edge_mtls_cert".path;
           clientKey = config.sops.secrets."traefik/edge_mtls_key".path;
         };
       };
-      remoteExport.enable = true;
       cfDnsApiToken = config.sops.secrets."traefik/cf_dns_api_token".path;
     };
   };

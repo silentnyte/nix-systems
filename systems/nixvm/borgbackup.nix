@@ -53,7 +53,7 @@
 in {
   systemd.tmpfiles.rules = [
     "d ${systemInfo.persistBackupDir} 0755 root root -"
-    "d ${systemInfo.persistBackupDir}/dumps 0750 vops users -"
+    "d ${systemInfo.persistBackupDir}/dumps 0700 root root -"
     "d ${systemInfo.persistBackupDir}/repos 0750 borg borg -"
   ];
 
@@ -85,6 +85,29 @@ in {
       group = "borg";
       authorizedKeysAppendOnly = lib.optional (systemsConfig.vps.borgPublicKey != "") systemsConfig.vps.borgPublicKey;
       quota = "30G";
+    };
+  };
+
+  # Reclaim space in append-only remote repos (remote prune appends checkpoints without freeing segments)
+  systemd.services.borg-compact-repos = {
+    description = "Compact remote append-only BorgBackup repositories";
+    serviceConfig = {
+      Type = "oneshot";
+      User = "borg";
+      Group = "borg";
+      ExecStart = [
+        "${pkgs.borgbackup}/bin/borg compact ${lib.escapeShellArg "${systemInfo.persistBackupDir}/repos/m1s"}"
+        "${pkgs.borgbackup}/bin/borg compact ${lib.escapeShellArg "${systemInfo.persistBackupDir}/repos/vps"}"
+      ];
+    };
+  };
+
+  systemd.timers.borg-compact-repos = {
+    description = "Weekly compaction of remote append-only BorgBackup repositories";
+    wantedBy = ["timers.target"];
+    timerConfig = {
+      OnCalendar = "Sun *-*-* 04:00:00";
+      Persistent = true;
     };
   };
 }

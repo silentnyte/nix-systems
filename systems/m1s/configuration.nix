@@ -208,12 +208,6 @@
       systemInfo.hostIPv6
     ];
 
-    # hosts = {
-    #   "127.0.0.1" = [
-    #     "auth.${systemInfo.domain}"
-    #   ];
-    # };
-
     # Resolve the Headscale control server without DNS so tailscaled can join the mesh
     # even when DNS (blocky on m1s) is unavailable.
     hosts."${systemsConfig.vps.hostIP}" = ["hs.${systemInfo.domain}"];

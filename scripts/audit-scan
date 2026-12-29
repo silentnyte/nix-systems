@@ -76,6 +76,11 @@ def collect_consumer_files(root: str, include_modules: bool = True) -> list[str]
     ) + glob.glob(f"{root}/nix-systems/home/**/*.nix", recursive=True)
     if include_modules:
         files += glob.glob(f"{root}/nix-systems/modules/**/*.nix", recursive=True)
+        files += [
+            p
+            for p in glob.glob(f"{root}/nix-systems/scripts/*")
+            if os.path.isfile(p) and not p.endswith(".pyc")
+        ]
     return sorted(files)
 
 
@@ -247,23 +252,192 @@ def scan_comments(root: str) -> None:
     for p in sorted(glob.glob(f"{root}/**/*.nix", recursive=True)):
         if any(x in p for x in EXCLUDED_COMMENT_DIRS):
             continue
+        is_edge_ingress = p.endswith("/edge-ingress.nix")
         run = []
+        seen_code = False
         with open(p) as fh:
             for ln, line in enumerate(fh, 1):
                 s = line.lstrip()
                 if s.startswith("#"):
                     run.append((ln, s))
                 else:
+                    if s.strip() and not seen_code:
+                        # Flush top-of-file doc header before first non-comment code line
+                        run = []
+                        seen_code = True
+                        continue
+                    if s.strip():
+                        seen_code = True
                     if (
                         len(run) >= 4
                         and not any(
                             l[1].startswith(("# >", "# ===", "# @", "# Example"))
                             for l in run
                         )
+                        and not (
+                            is_edge_ingress
+                            and any('mode = "blocked"' in l[1] for l in run)
+                        )
                         and any(k in l[1] for l in run for k in ("=", "./", ";", "{"))
                     ):
                         print(f"{os.path.relpath(p, root)}:{run[0][0]}-{run[-1][0]}")
                     run = []
+
+
+def _extract_yaml_subkeys(path: str) -> list[str]:
+    keys: list[str] = []
+    parent = ""
+    with open(path) as fh:
+        for line in fh:
+            if line.startswith("sops:"):
+                break
+            m_top = re.match(r"^([a-zA-Z0-9_-]+):", line)
+            if m_top:
+                parent = m_top.group(1)
+                continue
+            m_sub = re.match(r"^[ \t]+([a-zA-Z0-9_-]+):", line)
+            if m_sub and parent:
+                keys.append(f"{parent}:{m_sub.group(1)}")
+    return keys
+
+
+def scan_security(root: str) -> None:
+    print("=== SECURITY: SOPS FILE MODES & SUBKEYS ===")
+    secrets_dir = Path(root) / "nix-private" / "secrets"
+    if secrets_dir.is_dir():
+        for f in sorted(secrets_dir.rglob("*")):
+            if not f.is_file() or f.name == ".sops.yaml":
+                continue
+            mode = oct(f.stat().st_mode & 0o777)[2:]
+            if mode not in ("400", "600"):
+                print(f"  loose_mode({mode}): {os.path.relpath(f, root)}")
+        for sub in ("apps-vops", "systems-root"):
+            sub_dir = secrets_dir / sub
+            if not sub_dir.is_dir():
+                continue
+            for yf in sorted(sub_dir.glob("*.yaml")):
+                keys = _extract_yaml_subkeys(str(yf))
+                print(f"  {sub}/{yf.name}: {len(keys)} keys")
+
+    print("=== SECURITY: USER UID DUPLICATES ===")
+    users_file = Path(root) / "nix-private" / "system-users.nix"
+    if users_file.is_file():
+        uid_lines: dict[str, list[int]] = {}
+        for ln, line in enumerate(users_file.read_text().splitlines(), 1):
+            m = re.search(r"\buid\s*=\s*(\d+)", strip_comments(line))
+            if m:
+                uid_lines.setdefault(m.group(1), []).append(ln)
+        dups = {u: lns for u, lns in uid_lines.items() if len(lns) > 1}
+        print(f"  total_uids={len(uid_lines)} duplicates={dups}")
+
+    print("=== SECURITY: CONTAINER NETWORKS, ENV SECRETS, & IMAGE PINNING ===")
+    stacks_dir = f"{root}/nix-quadlet-stacks/quadlet-stacks"
+    env_secrets: list[str] = []
+    host_net: list[str] = []
+    digest_pins = 0
+    latest_tags: list[str] = []
+    non_internal_nets: list[str] = []
+    for f in sorted(glob.glob(f"{stacks_dir}/**/*.nix", recursive=True)):
+        if "/template/" in f:
+            continue
+        rel = os.path.relpath(f, root)
+        txt = Path(f).read_text()
+        digest_pins += txt.count("@sha256:")
+        for ln, line in enumerate(txt.splitlines(), 1):
+            code = strip_comments(line)
+            if re.search(r'\btype\s*=\s*"env"', code):
+                env_secrets.append(f"{rel}:{ln}")
+            if re.search(r"\bhostNetwork\s*=\s*true\b", code) and not rel.endswith(
+                "/stack-defaults.nix"
+            ):
+                host_net.append(f"{rel}:{ln}")
+            if re.search(r'imageVersion.*=\s*"latest"', code):
+                latest_tags.append(f"{rel}:{ln}")
+        for m in re.finditer(
+            r"virtualisation\.quadlet\.networks\.([^{=\n]+)\s*=\s*\{", txt
+        ):
+            idx, depth = m.end(), 1
+            while idx < len(txt) and depth > 0:
+                if txt[idx] == "{":
+                    depth += 1
+                elif txt[idx] == "}":
+                    depth -= 1
+                idx += 1
+            body = txt[m.end() : idx - 1]
+            if not re.search(r"\binternal\s*=\s*true\b", body):
+                non_internal_nets.append(f"{rel}: {m.group(1).strip()}")
+    print(f"  digest_pins={digest_pins} latest_tags={latest_tags}")
+    print(f"  host_network={host_net}")
+    print(f"  non_internal_networks={non_internal_nets}")
+    print(f"  env_secret_count={len(env_secrets)} (files={len({e.split(':')[0] for e in env_secrets})})")
+
+
+def scan_contracts(root: str) -> None:
+    print("=== CONTRACTS: TEMPLATE & UNUSED MARKERS ===")
+    for p in (
+        glob.glob(f"{root}/nix-modules/modules/default.nix")
+        + glob.glob(f"{root}/hm-modules/modules/default.nix")
+        + glob.glob(f"{root}/nix-quadlet-stacks/quadlet-stacks/default.nix")
+    ):
+        rel = os.path.relpath(p, root)
+        for ln, line in enumerate(Path(p).read_text().splitlines(), 1):
+            if re.search(r"template|Unused", line):
+                print(f"  {rel}:{ln}: {line.strip()}")
+
+    print("=== CONTRACTS: SURFACE FLAGS (readOnly / visible / internal) ===")
+    for _, rel_base in REPOS:
+        counts = {"readOnly": 0, "visible": 0, "internal": 0}
+        for f in sorted(glob.glob(f"{root}/{rel_base}/**/*.nix", recursive=True)):
+            if "template" in f.lower():
+                continue
+            txt = strip_comments(Path(f).read_text())
+            for flag in counts:
+                counts[flag] += len(re.findall(rf"\b{flag}\s*=\s*(?:true|false)\b", txt))
+        print(f"  {rel_base}: {counts}")
+
+    print("=== CONTRACTS: UNQUOTED sops.secrets EXAMPLES IN LEAVES ===")
+    unquoted: dict[str, int] = {}
+    for _, rel_base in REPOS:
+        for f in sorted(glob.glob(f"{root}/{rel_base}/**/*.nix", recursive=True)):
+            txt = strip_comments(Path(f).read_text())
+            cnt = len(re.findall(r"\bexample\s*=\s*config\.sops\.secrets\b", txt))
+            if cnt:
+                unquoted[os.path.relpath(f, root)] = cnt
+    print(f"  files={len(unquoted)} total={sum(unquoted.values())}")
+    for rel, cnt in sorted(unquoted.items()):
+        print(f"    {rel}: {cnt}")
+
+    print("=== CONTRACTS: stack-files FLAGS, SECRET MODES, & ExecStartPre COPIES ===")
+    bad_flags: list[str] = []
+    secret_dests: list[str] = []
+    manual_cp: list[str] = []
+    for f in sorted(glob.glob(f"{root}/nix-quadlet-stacks/quadlet-stacks/**/*.nix", recursive=True)) + sorted(
+        glob.glob(f"{root}/nix-systems/systems/**/*.nix", recursive=True)
+    ):
+        if "/template/" in f:
+            continue
+        rel = os.path.relpath(f, root)
+        lines = Path(f).read_text().splitlines()
+        for ln, line in enumerate(lines, 1):
+            code = strip_comments(line)
+            if re.search(r"ExecStartPre.*(install|cp)\s", code):
+                manual_cp.append(f"{rel}:{ln}")
+            if re.search(r"\bstack-files\s*=", code):
+                for off in range(len(lines) - ln + 1):
+                    sub = strip_comments(lines[ln - 1 + off])
+                    if re.search(r':(ro|rw)"', sub):
+                        bad_flags.append(f"{rel}:{ln + off}")
+                    if re.search(
+                        r"runtimeConfigPath|token|secret|auth", sub, re.IGNORECASE
+                    ) and re.search(r":|\bdest\s*=", sub) and not re.search(
+                        r":04[04]0", sub
+                    ):
+                        secret_dests.append(f"{rel}:{ln + off}: {sub.strip()}")
+                    if ";" in sub:
+                        break
+    print(f"  stack_files_ro_rw_flags={bad_flags}")
+    print(f"  stack_files_secret_mode_review={secret_dests}")
+    print(f"  execstartpre_manual_cp={manual_cp}")
 
 
 def main() -> None:
@@ -274,7 +448,7 @@ def main() -> None:
         "--only",
         nargs="+",
         default=["all"],
-        choices=["all", "inventory", "links", "options", "comments"],
+        choices=["all", "inventory", "links", "options", "comments", "security", "contracts"],
         help="Checks to run (default: all).",
     )
     parser.add_argument(
@@ -284,7 +458,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     selected = (
-        {"inventory", "links", "options", "comments"}
+        {"inventory", "links", "options", "comments", "security", "contracts"}
         if "all" in args.only
         else set(args.only)
     )
@@ -304,6 +478,10 @@ def main() -> None:
         scan_options(args.root, consumer_files)
     if "comments" in selected:
         scan_comments(args.root)
+    if "security" in selected:
+        scan_security(args.root)
+    if "contracts" in selected:
+        scan_contracts(args.root)
 
 
 if __name__ == "__main__":

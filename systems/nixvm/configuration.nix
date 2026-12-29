@@ -210,6 +210,10 @@
     "render"
     "video"
   ];
+  # Allow admin to inspect remote Borg repo dirs/sizes (0750 borg:borg) without sudo; cannot decrypt without root passphrases
+  users.users.admin.extraGroups = lib.mkDefault [
+    "borg"
+  ];
 
   # Sops Templates for Container Environment Files (decrypted by root at system level)
   sops.templates = {
