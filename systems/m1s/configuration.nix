@@ -337,6 +337,8 @@
   # $ nix search wget
   environment.systemPackages = with pkgs; [
     curl
+    # Required by nh for remote package diffs when the old closure is absent locally
+    dix
     gitMinimal
     jq
     # nodejs

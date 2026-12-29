@@ -125,6 +125,8 @@
   environment.systemPackages = with pkgs; [
     btrfs-progs
     curl
+    # Required by nh for remote package diffs when the old closure is absent locally
+    dix
     gitMinimal
     jq
     # nodejs
