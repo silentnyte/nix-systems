@@ -22,6 +22,10 @@ with lib; let
     sourceHosts = ["m1s"];
     attr = "openobserveDashboards";
   };
+
+  m1sTelemetryNetworks =
+    ["${systemsConfig.m1s.hostIP}/32"]
+    ++ optional ((systemsConfig.m1s.hostIPv6 or null) != null) "${systemsConfig.m1s.hostIPv6}/128";
 in {
   imports = [
     ./dynacat-pages/m1s.nix
@@ -253,5 +257,25 @@ in {
       dbPassword = config.sops.secrets."test/db_password".path;
       secretEnv = config.sops.secrets."test/secret_env".path;
     };
+  };
+
+  # Allow m1s Alloy telemetry pushes over LAN without Authelia session cookies (pinned to m1s IPs + POST push paths)
+  virtualisation.quadlet.containers = {
+    loki.authelia-ext.rules = [
+      {
+        policy = "bypass";
+        methods = ["POST"];
+        networks = m1sTelemetryNetworks;
+        resources = ["^/loki/api/v1/push$"];
+      }
+    ];
+    prometheus.authelia-ext.rules = [
+      {
+        policy = "bypass";
+        methods = ["POST"];
+        networks = m1sTelemetryNetworks;
+        resources = ["^/api/v1/write$"];
+      }
+    ];
   };
 }
