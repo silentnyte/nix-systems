@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# Native journalctl wrapper for remote cluster hosts.
-# Resolves host IPs from system-info.nix and dumps logs into a per-host directory
+# Native journalctl wrapper for cluster hosts (remote via SSH, local for wsl).
+# Resolves remote host IPs from system-info.nix and dumps logs into a per-host directory
 # with separate files for each container, host logs, and system faults.
 #
 # Usage:
@@ -20,16 +20,18 @@
 #   pull-logs m1s --since "10m"
 #   pull-logs nixvm -b
 #   pull-logs vps
+#   pull-logs wsl --since "10m"
 #   pull-logs all --since "15m"
 #   pull-logs m1s -u traefik -f        # Stream live logs
 #
 # Underlying commands executed:
-#   1. Resolves host address via scripts/lib/resolve-host.sh (tsIP -> <host>.local -> hostIP)
+#   1. If target matches local hostname (e.g. wsl), runs locally via sudo -u $SSH_USER (no SSH).
+#      Otherwise resolves host address via scripts/lib/resolve-host.sh (tsIP -> <host>.local -> hostIP)
 #   2. Full dump:
-#      ssh $SSH_USER@<host>.local "journalctl --system" > $DEST_DIR/<host>/_host.log
-#      ssh $SSH_USER@<host>.local "journalctl _SYSTEMD_USER_UNIT=<service>.service" > $DEST_DIR/<host>/<service>.log
+#      journalctl --system > $DEST_DIR/<host>/_host.log
+#      journalctl _SYSTEMD_USER_UNIT=<service>.service > $DEST_DIR/<host>/<service>.log
 #   3. Single unit or live stream:
-#      ssh -t $SSH_USER@<host>.local journalctl --user -u <service> -f
+#      journalctl --user -u <service> -f
 #
 
 set -euo pipefail
@@ -65,11 +67,11 @@ Options:
   -f, --follow   Interactive real-time journalctl stream (writes to terminal)
 
 Hosts:
-  m1s, nixvm, vps, all
+  m1s, nixvm, vps, wsl, all  (local host runs directly as \$SSH_USER without SSH)
 
 Environment overrides:
   DEST_DIR       Output base directory (default: \$PLATFORM_DIR/_logs)
-  SSH_USER       SSH user to connect as (default: vops)
+  SSH_USER       Target user for remote SSH or local sudo (default: vops)
 
 Examples:
   pull-logs m1s -u authelia                        # Pull Authelia logs to file
@@ -77,6 +79,8 @@ Examples:
   pull-logs m1s -u traefik -f                      # Live stream Traefik logs to terminal
   pull-logs m1s --since "10m"                      # Full dump of last 10m into _logs/m1s/
   pull-logs nixvm -b                               # Full dump of current boot
+  pull-logs wsl --since "10m"                      # Local full dump of last 10m into _logs/wsl/
+  pull-logs wsl -u llama-cpp -f                    # Live stream local llama-cpp logs
   pull-logs all --since "15m"                      # Full dump across all hosts
 EOF
 }
@@ -146,14 +150,48 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+is_local_host() {
+  local host="$1"
+  local current_host
+  current_host=$(hostname -s 2>/dev/null || hostname 2>/dev/null || true)
+  [ -n "$current_host" ] && [ "$host" = "$current_host" ]
+}
+
+run_host_bash() {
+  local is_local="$1"
+  local ip="$2"
+  shift 2
+
+  if [ "$is_local" = true ]; then
+    if [ "$(id -un)" = "$SSH_USER" ]; then
+      bash -s -- "$@"
+    else
+      local target_uid
+      target_uid=$(id -u "$SSH_USER")
+      # Preserve XDG_RUNTIME_DIR so systemctl/journalctl --user reach vops's session bus without SSH
+      sudo -u "$SSH_USER" env "XDG_RUNTIME_DIR=/run/user/${target_uid}" bash -s -- "$@"
+    fi
+  else
+    ssh "$SSH_USER@$ip" bash -s -- "$@"
+  fi
+}
+
 pull_host() {
   local host="$1"
-  local ip
-  ip=$(resolve_host_ip "$host")
+  local is_local=false
+  local ip=""
+  local target_label=""
 
-  if [ -z "$ip" ]; then
-    echo "Error: Could not resolve IP for host '$host' from $SYSTEM_INFO_FILE" >&2
-    return 1
+  if is_local_host "$host"; then
+    is_local=true
+    target_label="local"
+  else
+    ip=$(resolve_host_ip "$host")
+    if [ -z "$ip" ]; then
+      echo "Error: Could not resolve IP for host '$host' from $SYSTEM_INFO_FILE" >&2
+      return 1
+    fi
+    target_label="$ip"
   fi
 
   local host_dir="${DEST_DIR}/${host}"
@@ -161,11 +199,34 @@ pull_host() {
 
   # Mode A: Real-time streaming mode (interactive tty)
   if [ "$IS_FOLLOW" = true ]; then
-    if [ ${#SPECIFIED_UNITS[@]} -gt 0 ]; then
-      echo "=== Streaming from $host ($ip): unit(s): ${SPECIFIED_UNITS[*]} ==="
+    if [ "$is_local" = true ]; then
+      local -a local_prefix=()
+      if [ "$(id -un)" != "$SSH_USER" ]; then
+        local target_uid
+        target_uid=$(id -u "$SSH_USER")
+        local_prefix=(sudo -u "$SSH_USER" env "XDG_RUNTIME_DIR=/run/user/${target_uid}")
+      fi
+      if [ ${#SPECIFIED_UNITS[@]} -gt 0 ]; then
+        local -a unit_args=()
+        for u in "${SPECIFIED_UNITS[@]}"; do
+          unit_args+=(-u "$u")
+        done
+        echo "=== Streaming from $host ($target_label): unit(s): ${SPECIFIED_UNITS[*]} ==="
+        local probe
+        probe=$("${local_prefix[@]}" journalctl --user "${unit_args[@]}" --no-pager -n 1 2>/dev/null || true)
+        if [ -n "$probe" ] && ! grep -q -- "^-- No entries --" <<< "$probe"; then
+          exec "${local_prefix[@]}" journalctl --user "${unit_args[@]}" "${EXTRA_JOURNAL_ARGS[@]}"
+        fi
+        exec "${local_prefix[@]}" journalctl "${unit_args[@]}" "${EXTRA_JOURNAL_ARGS[@]}"
+      else
+        echo "=== Streaming from $host ($target_label): journalctl ${EXTRA_JOURNAL_ARGS[*]} ==="
+        exec "${local_prefix[@]}" journalctl "${EXTRA_JOURNAL_ARGS[@]}"
+      fi
+    elif [ ${#SPECIFIED_UNITS[@]} -gt 0 ]; then
+      echo "=== Streaming from $host ($target_label): unit(s): ${SPECIFIED_UNITS[*]} ==="
       exec ssh -t "$SSH_USER@$ip" "journalctl --user $(printf ' -u %q' "${SPECIFIED_UNITS[@]}") ${EXTRA_JOURNAL_ARGS[*]} 2>/dev/null || journalctl $(printf ' -u %q' "${SPECIFIED_UNITS[@]}") ${EXTRA_JOURNAL_ARGS[*]}"
     else
-      echo "=== Streaming from $host ($ip): journalctl ${EXTRA_JOURNAL_ARGS[*]} ==="
+      echo "=== Streaming from $host ($target_label): journalctl ${EXTRA_JOURNAL_ARGS[*]} ==="
       exec ssh -t "$SSH_USER@$ip" journalctl "${EXTRA_JOURNAL_ARGS[@]}"
     fi
   fi
@@ -177,9 +238,9 @@ pull_host() {
       clean_name="${clean_name#user@*.service/}"
       local target_file="${host_dir}/${clean_name}.log"
 
-      echo "Fetching logs for '$unit' from $host ($ip)..."
+      echo "Fetching logs for '$unit' from $host ($target_label)..."
 
-      ssh "$SSH_USER@$ip" bash -s -- "$unit" "${EXTRA_JOURNAL_ARGS[@]}" << 'REMOTE_UNIT_SCRIPT' > "$target_file"
+      run_host_bash "$is_local" "$ip" "$unit" "${EXTRA_JOURNAL_ARGS[@]}" << 'REMOTE_UNIT_SCRIPT' > "$target_file"
         set -euo pipefail
         UNIT="$1"
         shift
@@ -251,9 +312,9 @@ REMOTE_UNIT_SCRIPT
 
   # Mode C: Full Dump (batch mode when no unit specified)
   rm -f "$host_dir"/*.log
-  echo "Fetching all logs from $host ($ip) [journalctl ${EXTRA_JOURNAL_ARGS[*]}]..."
+  echo "Fetching all logs from $host ($target_label) [journalctl ${EXTRA_JOURNAL_ARGS[*]}]..."
 
-  if ssh "$SSH_USER@$ip" bash -s -- "$WITH_FAULTS" "${EXTRA_JOURNAL_ARGS[@]}" << 'REMOTE_SCRIPT' | tar --warning=no-timestamp -xzf - -C "$host_dir"
+  if run_host_bash "$is_local" "$ip" "$WITH_FAULTS" "${EXTRA_JOURNAL_ARGS[@]}" << 'REMOTE_SCRIPT' | tar --warning=no-timestamp -xzf - -C "$host_dir"
     set -euo pipefail
     WITH_FAULTS="$1"
     shift
@@ -309,14 +370,14 @@ REMOTE_SCRIPT
       fi
     fi
   else
-    echo "  -> Failed to pull logs from $host ($ip)" >&2
+    echo "  -> Failed to pull logs from $host ($target_label)" >&2
     return 1
   fi
 }
 
 # Execute
 if [ "$TARGET" = "all" ]; then
-  for h in m1s nixvm vps; do
+  for h in m1s nixvm vps wsl; do
     pull_host "$h"
     echo ""
   done
