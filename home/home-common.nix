@@ -21,7 +21,7 @@
     # Hub defaults for standalone hm-modules options
     hmModules = {
       hmGit = {
-        userName = lib.mkIf (hmUser ? userName) (lib.mkDefault hmUser.userName);
+        userName = lib.mkIf (hmUser ? gitUsername || hmUser ? userName) (lib.mkDefault (hmUser.gitUsername or hmUser.userName));
         email = lib.mkIf (hmUser ? gitEmail || hmUser ? email) (lib.mkDefault (hmUser.gitEmail or hmUser.email));
       };
       hmPodman.enableService = lib.mkDefault (!(osConfig.nsModules.nsPodman.enable or false));
