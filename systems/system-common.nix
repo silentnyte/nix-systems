@@ -114,7 +114,7 @@ in {
   # Nix settings
   nix = {
     settings = {
-      trusted-users = [
+      trusted-users = mkDefault [
         "root"
         "@wheel"
       ];

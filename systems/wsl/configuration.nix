@@ -1,4 +1,5 @@
 {
+  config,
   lib,
   pkgs,
   systemInfo,
@@ -69,6 +70,11 @@
   sops.secrets."llama-cpp/hf_token".mode = lib.mkForce "0440";
   sops.secrets."renovate/forgejo_token".mode = lib.mkForce "0440";
   sops.secrets."renovate/github_token".mode = lib.mkForce "0440";
+
+  # Auto-sign locally built store paths so vps can accept closures without @wheel in trusted-users
+  nix.settings.secret-key-files = [
+    config.sops.secrets."nix/signing-key".path
+  ];
 
   # CONFIG: Enable NixOS System Modules
   nsModules = {
