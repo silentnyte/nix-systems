@@ -84,6 +84,7 @@
         subdomain = "vps";
         sshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFGxnSjxS4GsIyMXiAJvy63BfYNk9Dn8eCaRmAd04pcY root@vps";
         borgPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFmITr7fJcD5rLs0iZ9p+vGbzSoh6jAGg6M0+oXJQr62 borg@example";
+        nixPublicSigningKey = "wsl-builder-1:qjVDYh5n8+RP505+/54Np9RfT4MQN67wmVbChF/k6Nc=";
       };
 
     wsl =
