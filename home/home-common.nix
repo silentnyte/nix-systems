@@ -23,6 +23,14 @@
       hmGit = {
         userName = lib.mkIf (hmUser ? gitUsername || hmUser ? userName) (lib.mkDefault (hmUser.gitUsername or hmUser.userName));
         email = lib.mkIf (hmUser ? gitEmail || hmUser ? email) (lib.mkDefault (hmUser.gitEmail or hmUser.email));
+        allowedSigners = lib.mkIf ((hmUser ? sshPublicKey && hmUser.sshPublicKey != "") && (hmUser ? gitEmail || hmUser ? email)) (
+          let
+            # Drop the trailing key comment so allowed_signers holds only principal, namespace, and key material.
+            keyParts = lib.take 2 (lib.splitString " " hmUser.sshPublicKey);
+            signerEmail = hmUser.gitEmail or hmUser.email;
+          in
+            lib.mkDefault ''${signerEmail} namespaces="git" ${lib.concatStringsSep " " keyParts}''
+        );
       };
       hmPodman.enableService = lib.mkDefault (!(osConfig.nsModules.nsPodman.enable or false));
     };
