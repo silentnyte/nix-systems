@@ -61,15 +61,14 @@
   # Enable aarch64-linux emulation
   boot.binfmt.emulatedSystems = ["aarch64-linux"];
 
-  # CONFIG: Sops Secret Files
+  # CONFIG: Sops Secret Files (apps-wsl.yaml is auto-loaded by modules.sops)
   modules.sops.sopsFiles = [
-    "apps-vops/apps-apps.yaml"
-    "apps-vops/apps-forgejo.yaml"
+    "apps-vops/apps-renovate.yaml"
   ];
   # Allow admin (primary group users) to read selected tokens alongside vops
   sops.secrets."llama-cpp/hf_token".mode = lib.mkForce "0440";
-  sops.secrets."forgejo/renovate_token".mode = lib.mkForce "0440";
-  sops.secrets."forgejo/github_token".mode = lib.mkForce "0440";
+  sops.secrets."renovate/forgejo_token".mode = lib.mkForce "0440";
+  sops.secrets."renovate/github_token".mode = lib.mkForce "0440";
 
   # CONFIG: Enable NixOS System Modules
   nsModules = {

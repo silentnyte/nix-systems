@@ -45,14 +45,15 @@
 
   # CONFIG: Sops Secret Files
   modules.sops.sopsFiles = [
-    "apps-vops/apps-internal.yaml"
-    "apps-vops/apps-apps.yaml"
     "apps-vops/apps-forgejo.yaml"
+    "apps-vops/apps-ingress.yaml"
     "apps-vops/apps-iot.yaml"
     "apps-vops/apps-observe.yaml"
+    "apps-vops/apps-services.yaml"
+    "apps-vops/apps-smtp.yaml"
 
-    "apps-vops/oidc-apps.yaml"
     "apps-vops/oidc-observe.yaml"
+    "apps-vops/oidc-services.yaml"
   ];
 
   # CONFIG: Enable NixOS System Modules

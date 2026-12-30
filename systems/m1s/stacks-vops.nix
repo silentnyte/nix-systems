@@ -104,8 +104,8 @@ in {
         orgs.home-lab = {
           NTFY_BASE_URL = pkgs.writeText "ntfy-base-url" "https://ntfy.${systemInfo.domain}";
           NTFY_TOKEN = config.sops.secrets."ntfy/ntfy_alert_token".path;
-          RENOVATE_TOKEN = config.sops.secrets."forgejo/renovate_token".path;
-          RENOVATE_GITHUB_COM_TOKEN = config.sops.secrets."forgejo/github_token".path;
+          RENOVATE_TOKEN = config.sops.secrets."renovate/forgejo_token".path;
+          RENOVATE_GITHUB_COM_TOKEN = config.sops.secrets."renovate/github_token".path;
         };
       };
       oidc = {
@@ -145,8 +145,11 @@ in {
       enable = true;
       oidc = {
         enable = true;
-        clientSecret = config.sops.secrets."homeassistant/oidc_client_secret".path;
-        clientSecretHash = config.sops.secrets."homeassistant/oidc_client_secret_hash".path;
+        # Using public PKCE client (recommended by hass-oidc-auth; avoids env-injected OIDC_CLIENT_SECRET).
+        # To switch back to a confidential client, uncomment both lines below and redeploy m1s
+        # (also ensure `homeassistant/oidc_client_secret{,_hash}` remain present in sops).
+        # clientSecret = config.sops.secrets."homeassistant/oidc_client_secret".path;
+        # clientSecretHash = config.sops.secrets."homeassistant/oidc_client_secret_hash".path;
       };
     };
 

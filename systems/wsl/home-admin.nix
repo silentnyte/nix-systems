@@ -9,8 +9,8 @@
   ...
 }: let
   hfTokenPath = config.sops.secrets."llama-cpp/hf_token".path;
-  renovateTokenPath = config.sops.secrets."forgejo/renovate_token".path;
-  renovateGithubTokenPath = config.sops.secrets."forgejo/github_token".path;
+  renovateTokenPath = config.sops.secrets."renovate/forgejo_token".path;
+  renovateGithubTokenPath = config.sops.secrets."renovate/github_token".path;
 in {
   imports = [
     ../../home/home-admin.nix # Import base admin config
@@ -114,6 +114,7 @@ in {
     # Remote deployments (tsIP -> .local -> hostIP via nh-remote)
     nh-m1s = "nh-remote m1s";
     nh-nixvm = "nh-remote nixvm";
+    # Run `nh-vps test` before `nh-vps` for network/firewall/Tailscale changes (single-path Tailscale SSH)
     nh-vps = "nh-remote vps";
 
     # System maintenance (clean journal & reboot via SSH config tsIP aliases)

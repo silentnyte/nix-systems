@@ -22,8 +22,8 @@
 
   # CONFIG: Sops Secret Files
   modules.sops.sopsFiles = [
-    "apps-vops/apps-internal.yaml"
     "apps-vops/apps-edge.yaml"
+    "apps-vops/apps-ingress.yaml"
     "apps-vops/oidc-edge.yaml"
   ];
 

@@ -97,22 +97,21 @@
 
   # CONFIG: Sops Secret Files
   modules.sops.sopsFiles = [
-    "apps-vops/apps-internal.yaml"
-    "apps-vops/apps-apps.yaml"
     "apps-vops/apps-auth.yaml"
     "apps-vops/apps-forgejo.yaml"
+    "apps-vops/apps-ingress.yaml"
     "apps-vops/apps-iot.yaml"
-    "apps-vops/apps-passwords.yaml"
+    "apps-vops/apps-renovate.yaml"
+    "apps-vops/apps-services.yaml"
+    "apps-vops/apps-smtp.yaml"
+    "apps-vops/apps-users.yaml"
 
-    "apps-vops/oidc-apps.yaml"
     "apps-vops/oidc-auth.yaml"
-    "apps-vops/oidc-forgejo.yaml"
     "apps-vops/oidc-default.yaml"
     "apps-vops/oidc-edge.yaml"
+    "apps-vops/oidc-forgejo.yaml"
     "apps-vops/oidc-observe.yaml"
-
-    "apps-vops/oidc-m1s.yaml"
-    "apps-vops/oidc-nixvm.yaml"
+    "apps-vops/oidc-services.yaml"
   ];
 
   # CONFIG: Enable NixOS System Modules
@@ -229,9 +228,22 @@
           2222
           8123 # Home Assistant Web UI
         ];
+        allowedTCPPortRanges = [
+          # Sofabaton Mobile App
+          {
+            from = 8000;
+            to = 8010;
+          }
+          # Sofabaton Mobile App
+          {
+            from = 8100;
+            to = 8110;
+          }
+        ];
         allowedUDPPorts = [
           53
           5353 # mDNS (Matter, HomeKit, Google Cast, ESPHome)
+          8102 # Sofabaton Mobile App
         ];
       };
       interfaces."iot" = {
@@ -244,18 +256,6 @@
           8200 # Sofabaton
           8883 # MQTT over TLS
         ];
-        # allowedTCPPortRanges = [
-        #   # Sofabaton
-        #   {
-        #     from = 8000;
-        #     to = 8003;
-        #   }
-        #   # Sofabaton
-        #   {
-        #     from = 8201;
-        #     to = 8231;
-        #   }
-        # ];
         allowedUDPPorts = [
           53
           1900 # SSDP / UPnP discovery

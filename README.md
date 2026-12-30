@@ -142,6 +142,9 @@ Deploy systems directly using `nh` or `nixos-rebuild`:
 # Deploy to remote host via helper (resolves tsIP -> .local -> hostIP)
 nh-remote <hostname>
 
+# Test vps network/firewall/Tailscale changes before switching (single-path Tailscale SSH; alias: nh-vps test)
+nh-remote vps test
+
 # Or run nh directly:
 nh os switch /persist/storage/nix-platform/nix-systems -H <hostname> --target-host admin@<host>
 
