@@ -142,11 +142,10 @@
   users.users.admin.hashedPasswordFile = config.sops.secrets."users/admin/sudo-password-vps".path;
   security.sudo.wheelNeedsPassword = true;
 
-  # Trust wsl's build-signing key so admin can push signed closures without @wheel in trusted-users
+  # Trust wsl's build-signing key so admin can push signed closures without @wheel in trusted-users verify using `nh-vps test`
   nix.settings = {
     extra-trusted-public-keys = lib.optional (systemInfo ? nixPublicSigningKey) systemInfo.nixPublicSigningKey;
-    # Enable only after deploying wsl (signing) and vps (above public key) and verifying `nh-vps test`:
-    trusted-users = ["root"];
+    trusted-users = lib.mkForce ["root"];
   };
 
   # Force Podman's rootless networking (pasta) to use the physical interface (ens18)

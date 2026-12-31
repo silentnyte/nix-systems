@@ -233,11 +233,11 @@
     "nix-private": {
       "flake": false,
       "locked": {
-        "lastModified": 1798679330,
-        "narHash": "sha256-SYBtGps2579A+iyMOHafp0ZoomK9ESVxzhN0tbt5DYU=",
+        "lastModified": 1798731508,
+        "narHash": "sha256-GfUZYN1lmE3bwSZyQss6qrc7RumvJKqEzGx8RSl6GCU=",
         "ref": "refs/heads/main",
-        "rev": "fea2ac6d3e83a90a78a9872aa0ae67d01980ba21",
-        "revCount": 88,
+        "rev": "b4dee2a062c595ec3df4df9a501930a203890ca7",
+        "revCount": 92,
         "type": "git",
         "url": "file:///persist/storage/nix-platform/nix-private"
       },
@@ -259,11 +259,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798684991,
-        "narHash": "sha256-NT7cg0aPcs/kGwlVkhzjDhiXzKQ8g8nb+RyIn3EjuKU=",
+        "lastModified": 1798732930,
+        "narHash": "sha256-8FBEUaDSAajKz4ABQo3i0gjKlKIxS1fE4TnmoO6L0J0=",
         "owner": "silentnyte",
         "repo": "nix-quadlet-stacks",
-        "rev": "59382cb4f933186a0418e2c555b3f55d91dbfd7f",
+        "rev": "332b4adde636a470a8aaec032ac9efab1b796da0",
         "type": "github"
       },
       "original": {

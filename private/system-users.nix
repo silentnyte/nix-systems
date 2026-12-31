@@ -19,14 +19,21 @@
       ldap = {
         password_secret_key = "users/admin/password";
         groups = [
-          "lldap_admin"
-          "grafana_admin"
-          "immich_admin"
+          "actualbudget_admin"
+          "dynacat_admin"
           "forgejo_admin"
+          "gatus_admin"
+          "grafana_admin"
+          "homeassistant_admin"
+          "homepage_admin"
+          "immich_admin"
           "jellyfin_admin"
+          "lldap_admin"
+          "node-red_admin"
           "openobserve_admin"
+          "pangolin_admin"
           "paperless_user"
-          "vaultwarden_user"
+          "vaultwarden_admin"
         ];
       };
     };
@@ -71,11 +78,18 @@
       ldap = {
         password_secret_key = "users/myuser/password";
         groups = [
-          "grafana_viewer"
-          "immich_user"
+          "actualbudget_user"
+          "dynacat_user"
           "forgejo_user"
+          "gatus_user"
+          "grafana_viewer"
+          "homeassistant_user"
+          "homepage_user"
+          "immich_user"
           "jellyfin_user"
+          "node-red_user"
           "openobserve_viewer"
+          "pangolin_user"
           "paperless_user"
           "vaultwarden_user"
         ];

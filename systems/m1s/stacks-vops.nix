@@ -117,6 +117,12 @@ in {
 
     gatus = {
       enable = true;
+      oidc = {
+        enable = true;
+        clientId = "gatus-m1s";
+        clientSecret = config.sops.secrets."gatus/oidc_client_secret".path;
+        clientSecretHash = config.sops.secrets."gatus/oidc_client_secret_hash".path;
+      };
       # Cross-host peer check: alert via local ntfy if nixvm Gatus loses comms or goes down
       extraEndpoints = [
         {
@@ -155,6 +161,13 @@ in {
 
     homepage = {
       enable = true;
+      oidc = {
+        enable = true;
+        clientId = "homepage-m1s";
+        authSecret = config.sops.secrets."homepage/auth_secret".path;
+        clientSecret = config.sops.secrets."homepage/oidc_client_secret".path;
+        clientSecretHash = config.sops.secrets."homepage/oidc_client_secret_hash".path;
+      };
     };
 
     immich = {

@@ -109,6 +109,12 @@ in {
     gatus = {
       enable = true;
       ntfyAlertToken = config.sops.secrets."ntfy/ntfy_alert_token".path;
+      oidc = {
+        enable = true;
+        clientId = "gatus-nixvm";
+        clientSecret = config.sops.secrets."gatus/oidc_client_secret".path;
+        clientSecretHash = config.sops.secrets."gatus/oidc_client_secret_hash".path;
+      };
       # Cross-host peer check: email if m1s Gatus loses comms or goes down (ntfy also lives on m1s)
       extraEndpoints = [
         {
@@ -145,6 +151,13 @@ in {
 
     homepage = {
       enable = true;
+      oidc = {
+        enable = true;
+        clientId = "homepage-nixvm";
+        authSecret = config.sops.secrets."homepage/auth_secret".path;
+        clientSecret = config.sops.secrets."homepage/oidc_client_secret".path;
+        clientSecretHash = config.sops.secrets."homepage/oidc_client_secret_hash".path;
+      };
     };
 
     immich = {

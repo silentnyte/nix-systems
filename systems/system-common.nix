@@ -114,8 +114,8 @@ in {
   # Nix settings
   nix = {
     settings = {
-      trusted-users = mkDefault [
-        "root"
+      # nixpkgs sets trusted-users = ["root"] at default priority, so mkDefault would drop @wheel
+      trusted-users = [
         "@wheel"
       ];
       experimental-features = [
