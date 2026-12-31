@@ -1,22 +1,20 @@
 #!/usr/bin/env bash
 #
-# Synchronize flake inputs across leaf repositories and update the hub lockfile.
+# Synchronize flake inputs across leaf repositories and the nix-systems hub lockfile.
 #
 # Usage:
 #   sync-flakes [OPTIONS]
 #
 # Options:
-#   -l, --local    Local sync (default): pin shared leaf inputs (nixpkgs, nixpkgs-unstable,
-#                  home-manager, quadlet-nix) to match the hub lockfile, then update the
-#                  hub lock for leaf repositories without querying GitHub.
-#   -f, --full     Full sync: update all hub and leaf upstream inputs from GitHub, then
-#                  align shared leaf inputs to the hub lockfile before re-locking leaves.
+#   -l, --local    Local sync (default): align shared upstream inputs in local leaf
+#                  flake.lock files to match the hub, and update local-only hub inputs
+#                  (e.g., nix-private, any path: leaves) without querying GitHub.
+#   -f, --full     Full sync: update all hub inputs (including github:silentnyte/*
+#                  leaves and upstream inputs) from GitHub, update local leaf locks,
+#                  and align shared leaf inputs to the hub lockfile.
+#   -p, --pull     Fast-forward pull clean local leaf repos from origin before syncing
+#                  (useful after Renovate merges PRs on GitHub).
 #   -h, --help     Show this help message.
-#
-# Examples:
-#   sync-flakes          Local sync without hitting GitHub (default)
-#   sync-flakes -l       Explicit local sync
-#   sync-flakes -f       Full sync (fetches upstream updates from GitHub)
 #
 
 set -euo pipefail
@@ -32,28 +30,32 @@ show_help() {
   cat <<EOF
 Usage: sync-flakes [OPTIONS]
 
-Synchronize flake inputs across leaf repositories and update the hub lockfile.
-By default, performs a local sync without querying GitHub for upstream updates.
+Synchronize flake inputs across leaf repositories and the nix-systems hub lockfile.
+Aware of github: leaf inputs (e.g., github:silentnyte/*) and local git+file:// / path: inputs.
 
 Options:
-  -l, --local    Local sync (default): align shared leaf inputs to the hub lockfile
-                 and update the hub lock for leaf repositories without hitting GitHub.
-  -f, --full     Full sync: fetch upstream updates from GitHub for hub and leaves,
-                 then align shared leaf inputs to the hub lockfile.
+  -l, --local    Local sync (default): align shared inputs in local leaf flake.lock
+                 files to match the hub, and update local-only hub inputs (e.g.,
+                 nix-private, any path: leaves) without hitting GitHub.
+  -f, --full     Full sync: update all hub inputs (including github: leaves and
+                 upstream flakes) from GitHub, update local leaf locks, and align
+                 shared leaf inputs to match the hub lockfile.
+  -p, --pull     Fast-forward pull clean local leaf repos from origin before syncing
+                 (recommended after Renovate merges PRs on GitHub).
   -h, --help     Show this help message.
 
 Environment overrides:
   PLATFORM_DIR   Base directory of nix-platform (default: /persist/storage/nix-platform)
 
 Examples:
-  sync-flakes          Local sync without hitting GitHub (default)
-  sync-flakes -l       Explicit local sync
-  sync-flakes -f       Full sync (fetches upstream updates from GitHub)
-  sync-flakes --full   Full sync (long option)
+  sync-flakes          Align local leaves & update local-only hub inputs (default)
+  sync-flakes -p       Pull clean leaf repos, then run local sync
+  sync-flakes -f -p    Pull clean leaf repos and fetch all updates from GitHub
 EOF
 }
 
 MODE="local"
+DO_PULL=0
 
 for arg in "$@"; do
   case "$arg" in
@@ -62,6 +64,9 @@ for arg in "$@"; do
       ;;
     -f|--full)
       MODE="full"
+      ;;
+    -p|--pull)
+      DO_PULL=1
       ;;
     -h|--help)
       show_help
@@ -79,6 +84,7 @@ done
 PLATFORM_DIR="${PLATFORM_DIR:-/persist/storage/nix-platform}"
 LEAF_DIRS=(hm-modules nix-modules nix-quadlet-stacks)
 HUB_DIR="nix-systems"
+HUB_LOCK="$PLATFORM_DIR/$HUB_DIR/flake.lock"
 SHARED_INPUTS=(nixpkgs nixpkgs-unstable home-manager quadlet-nix)
 
 if ! command -v jq >/dev/null 2>&1; then
@@ -86,9 +92,58 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 1
 fi
 
+# Return the original input type recorded in nix-systems/flake.lock (e.g. "github", "path", "git")
+hub_input_type() {
+  local inp="$1"
+  jq -r --arg k "$inp" '
+    .nodes.root.inputs[$k] as $n |
+    if ($n | type) == "string" then (.nodes[$n].original.type // "") else "" end
+  ' "$HUB_LOCK"
+}
+
+# Print dirty/unpushed warnings for a local leaf repo; optionally fast-forward pull when clean
+check_or_pull_leaf() {
+  local d="$1"
+  local repo="$PLATFORM_DIR/$d"
+  [ -d "$repo/.git" ] || return 0
+
+  local dirty=0
+  if [ -n "$(git -C "$repo" status --porcelain)" ]; then
+    dirty=1
+    echo -e "${YELLOW}Warning: Working tree in $d has uncommitted changes.${NC}"
+  fi
+
+  if [ "$DO_PULL" -eq 1 ]; then
+    if [ "$dirty" -eq 0 ]; then
+      echo "--- Pulling $d (ff-only) ---"
+      if ! git -C "$repo" pull --ff-only; then
+        echo -e "${YELLOW}Warning: Could not fast-forward pull $d; resolve manually.${NC}"
+      fi
+    else
+      echo -e "${YELLOW}Skipping pull in $d (dirty working tree).${NC}"
+    fi
+  fi
+
+  local input_type
+  input_type=$(hub_input_type "$d")
+  if [ "$input_type" = "github" ]; then
+    local locked_rev local_head
+    locked_rev=$(jq -r --arg k "$d" '
+      .nodes.root.inputs[$k] as $n |
+      .nodes[$n].locked.rev // empty
+    ' "$HUB_LOCK")
+    local_head=$(git -C "$repo" rev-parse HEAD 2>/dev/null || true)
+    if [ -n "$locked_rev" ] && [ -n "$local_head" ] && [ "$locked_rev" != "$local_head" ]; then
+      echo -e "${YELLOW}Note: $d HEAD (${local_head:0:7}) differs from hub lock (${locked_rev:0:7}).${NC}"
+      if [ "$MODE" = "local" ]; then
+        echo -e "${YELLOW}      Push $d and run 'sync-flakes -f' (or 'nix flake update $d --flake path:$PLATFORM_DIR/$HUB_DIR') to update the GitHub lock.${NC}"
+      fi
+    fi
+  fi
+}
+
 # Align shared upstream inputs in each leaf flake.lock with the hub's locked revisions
 sync_leaf_shared_inputs() {
-  local hub_lock="$PLATFORM_DIR/$HUB_DIR/flake.lock"
   for d in "${LEAF_DIRS[@]}"; do
     local leaf_lock="$PLATFORM_DIR/$d/flake.lock"
     [ -f "$leaf_lock" ] || continue
@@ -106,7 +161,7 @@ sync_leaf_shared_inputs() {
         .nodes[$n].locked |
         select(.type == "github") |
         "\(.owner)/\(.repo)/\(.rev)"
-      ' "$hub_lock")
+      ' "$HUB_LOCK")
       [ -n "$hub_spec" ] || continue
 
       hub_rev="${hub_spec##*/}"
@@ -128,52 +183,52 @@ if [ -x "$PLATFORM_DIR/nix-systems/scripts/install-git-hooks" ]; then
   "$PLATFORM_DIR/nix-systems/scripts/install-git-hooks"
 fi
 
+echo ""
+echo -e "${BLUE}=== Checking leaf repositories ($MODE sync) ===${NC}"
+for d in "${LEAF_DIRS[@]}"; do
+  check_or_pull_leaf "$d"
+done
+
 if [ "$MODE" = "full" ]; then
   echo ""
-  echo -e "${BLUE}=== Updating hub upstream inputs from GitHub ($HUB_DIR) ===${NC}"
+  echo -e "${BLUE}=== Updating all hub inputs ($HUB_DIR, including github: leaves) ===${NC}"
   nix flake update --flake "path:$PLATFORM_DIR/$HUB_DIR"
 
   echo ""
-  echo -e "${BLUE}=== Synchronizing leaf flake locks (full sync: updating from GitHub) ===${NC}"
+  echo -e "${BLUE}=== Updating local leaf flake locks (from GitHub) ===${NC}"
   for d in "${LEAF_DIRS[@]}"; do
-    echo ""
+    [ -f "$PLATFORM_DIR/$d/flake.nix" ] || continue
     echo "--- Updating flake lock in: $d ---"
-    if [ -d "$PLATFORM_DIR/$d/.git" ]; then
-      if [ -n "$(git -C "$PLATFORM_DIR/$d" status --porcelain)" ]; then
-        echo -e "${YELLOW}Warning: Working tree in $d has uncommitted changes.${NC}"
-      fi
-    fi
     nix flake update --flake "path:$PLATFORM_DIR/$d"
   done
 else
-  echo ""
-  echo -e "${BLUE}=== Checking leaf repositories (local sync) ===${NC}"
-  for d in "${LEAF_DIRS[@]}"; do
-    if [ -d "$PLATFORM_DIR/$d/.git" ]; then
-      if [ -n "$(git -C "$PLATFORM_DIR/$d" status --porcelain)" ]; then
-        echo -e "${YELLOW}Warning: Working tree in $d has uncommitted changes.${NC}"
-      fi
-    fi
+  # Local mode: only refresh hub inputs backed by local path:/git+file:// so we never query GitHub
+  LOCAL_HUB_INPUTS=()
+  for inp in "${LEAF_DIRS[@]}" nix-private; do
+    t=$(hub_input_type "$inp")
+    case "$t" in
+      path|git)
+        LOCAL_HUB_INPUTS+=("$inp")
+        ;;
+    esac
   done
+
+  if [ ${#LOCAL_HUB_INPUTS[@]} -gt 0 ]; then
+    echo ""
+    echo -e "${BLUE}=== Updating local-only hub inputs ($HUB_DIR): ${LOCAL_HUB_INPUTS[*]} ===${NC}"
+    if [ -d "$PLATFORM_DIR/nix-private/.git" ] && [ -n "$(git -C "$PLATFORM_DIR/nix-private" status --porcelain 2>/dev/null)" ]; then
+      echo -e "${YELLOW}Warning: Working tree in nix-private has uncommitted changes.${NC}"
+    fi
+    nix flake update --flake "path:$PLATFORM_DIR/$HUB_DIR" "${LOCAL_HUB_INPUTS[@]}"
+  else
+    echo ""
+    echo -e "${BLUE}=== No local-only hub inputs to update ===${NC}"
+  fi
 fi
 
 echo ""
 echo -e "${BLUE}=== Aligning shared leaf inputs to hub lockfile ===${NC}"
 sync_leaf_shared_inputs
-
-echo ""
-echo -e "${BLUE}=== Updating hub flake lock (nix-systems) ===${NC}"
-HUB_INPUTS=("${LEAF_DIRS[@]}")
-if [ -d "$PLATFORM_DIR/nix-private" ]; then
-  if [ -d "$PLATFORM_DIR/nix-private/.git" ]; then
-    if [ -n "$(git -C "$PLATFORM_DIR/nix-private" status --porcelain 2>/dev/null)" ]; then
-      echo -e "${YELLOW}Warning: Working tree in nix-private has uncommitted changes.${NC}"
-    fi
-  fi
-  HUB_INPUTS+=(nix-private)
-fi
-
-nix flake update --flake "path:$PLATFORM_DIR/$HUB_DIR" "${HUB_INPUTS[@]}"
 
 echo ""
 echo -e "${GREEN}All flake locks synchronized successfully.${NC}"
