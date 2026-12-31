@@ -130,14 +130,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1798671044,
-        "narHash": "sha256-GZRYpNJMzyqFRB988CF/Ubs7pgUg7TA2HQaVOUTYcSU=",
-        "path": "/persist/storage/nix-platform/hm-modules",
-        "type": "path"
+        "lastModified": 1798680757,
+        "narHash": "sha256-+1hzIkeU5/HJlfNMpj+iKCpodD90Oqhbx1nME3xesig=",
+        "owner": "silentnyte",
+        "repo": "hm-modules",
+        "rev": "29ac1ae8e1b39b1be56eb9bf0e740a3b075092c0",
+        "type": "github"
       },
       "original": {
-        "path": "/persist/storage/nix-platform/hm-modules",
-        "type": "path"
+        "owner": "silentnyte",
+        "repo": "hm-modules",
+        "type": "github"
       }
     },
     "home-manager": {
@@ -214,24 +217,27 @@
         ]
       },
       "locked": {
-        "lastModified": 1798671044,
-        "narHash": "sha256-Q9isJn6mUCBvXCk7jzWzmSOGKIGdPSVt94YMnn4FlOI=",
-        "path": "/persist/storage/nix-platform/nix-modules",
-        "type": "path"
+        "lastModified": 1798680760,
+        "narHash": "sha256-UIRZvmXATSPkKQ5mhKoGJfwwqpStP8m0/gsVbUImCVQ=",
+        "owner": "silentnyte",
+        "repo": "nix-modules",
+        "rev": "db0f42c74303da1377e71988a00c53920874198b",
+        "type": "github"
       },
       "original": {
-        "path": "/persist/storage/nix-platform/nix-modules",
-        "type": "path"
+        "owner": "silentnyte",
+        "repo": "nix-modules",
+        "type": "github"
       }
     },
     "nix-private": {
       "flake": false,
       "locked": {
-        "lastModified": 1798670569,
-        "narHash": "sha256-3rFwE/zw2CFC+G/scdfsMJjzBy19L1TqeXprvhY8bUs=",
+        "lastModified": 1798679330,
+        "narHash": "sha256-SYBtGps2579A+iyMOHafp0ZoomK9ESVxzhN0tbt5DYU=",
         "ref": "refs/heads/main",
-        "rev": "77b4bce7df362196cdc97fbf7972664a795136a2",
-        "revCount": 86,
+        "rev": "fea2ac6d3e83a90a78a9872aa0ae67d01980ba21",
+        "revCount": 88,
         "type": "git",
         "url": "file:///persist/storage/nix-platform/nix-private"
       },
@@ -253,14 +259,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1798671044,
-        "narHash": "sha256-DH/weRBFyKu0wZYaoXYUVxLpMTUR3qZkh97v2iev/Ws=",
-        "path": "/persist/storage/nix-platform/nix-quadlet-stacks",
-        "type": "path"
+        "lastModified": 1798680762,
+        "narHash": "sha256-tN//dqs4GVwfshCOB6K12vgfTqCPz9kldjrP8LstocY=",
+        "owner": "silentnyte",
+        "repo": "nix-quadlet-stacks",
+        "rev": "7553177d77c1ff6383fa408ea1124090d45c633d",
+        "type": "github"
       },
       "original": {
-        "path": "/persist/storage/nix-platform/nix-quadlet-stacks",
-        "type": "path"
+        "owner": "silentnyte",
+        "repo": "nix-quadlet-stacks",
+        "type": "github"
       }
     },
     "nixos-vscode-server": {

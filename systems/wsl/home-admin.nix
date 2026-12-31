@@ -9,8 +9,6 @@
   ...
 }: let
   hfTokenPath = config.sops.secrets."llama-cpp/hf_token".path;
-  renovateTokenPath = config.sops.secrets."renovate/forgejo_token".path;
-  renovateGithubTokenPath = config.sops.secrets."renovate/github_token".path;
 in {
   imports = [
     ../../home/home-admin.nix # Import base admin config
@@ -40,23 +38,11 @@ in {
     if test -r ${hfTokenPath}
       set -gx HF_TOKEN (string trim < ${hfTokenPath})
     end
-    if test -r ${renovateTokenPath}
-      set -gx RENOVATE_TOKEN (string trim < ${renovateTokenPath})
-    end
-    if test -r ${renovateGithubTokenPath}
-      set -gx RENOVATE_GITHUB_COM_TOKEN (string trim < ${renovateGithubTokenPath})
-    end
   '';
 
   programs.bash.initExtra = ''
     if [ -r "${hfTokenPath}" ]; then
       export HF_TOKEN="$(tr -d '\r\n' < "${hfTokenPath}")"
-    fi
-    if [ -r "${renovateTokenPath}" ]; then
-      export RENOVATE_TOKEN="$(tr -d '\r\n' < "${renovateTokenPath}")"
-    fi
-    if [ -r "${renovateGithubTokenPath}" ]; then
-      export RENOVATE_GITHUB_COM_TOKEN="$(tr -d '\r\n' < "${renovateGithubTokenPath}")"
     fi
   '';
 
@@ -140,6 +126,11 @@ in {
     # Code quality and documentation
     nca = "nix-check-all";
     gd = "gen-docs";
+
+    # GitHub Actions triggers
+    gh-renovate = "gh workflow run renovate.yaml --repo silentnyte/nix-systems";
+    gh-trivy = "gh workflow run trivy.yaml --repo silentnyte/nix-quadlet-stacks";
+    gh-ci = "gh workflow run ci.yaml";
   };
 
   # Development packages for the admin user

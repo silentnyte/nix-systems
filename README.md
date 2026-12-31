@@ -2,7 +2,7 @@
 
 The central NixOS system configuration and deployment hub. This repository composes the custom system modules, Home Manager environments, rootless container stacks, and private system records into declarative target machine deployments.
 
-See the [nix-platform README](../README.md) for the overall multi-repository architecture.
+See the [nix-platform README](https://github.com/silentnyte/nix-platform/blob/main/README.md) for the overall multi-repository architecture.
 
 ---
 
@@ -10,9 +10,9 @@ See the [nix-platform README](../README.md) for the overall multi-repository arc
 
 - **Inputs**:
     - `nixpkgs` (NixOS and unstable channel).
-    - [nix-modules](../nix-modules/README.md) (host-level system services).
-    - [hm-modules](../hm-modules/README.md) (user environments and shared CLI tools).
-    - [nix-quadlet-stacks](../nix-quadlet-stacks/README.md) (rootless Podman container stacks).
+    - [nix-modules](https://github.com/silentnyte/nix-modules/blob/main/README.md) (host-level system services).
+    - [hm-modules](https://github.com/silentnyte/hm-modules/blob/main/README.md) (user environments and shared CLI tools).
+    - [nix-quadlet-stacks](https://github.com/silentnyte/nix-quadlet-stacks/blob/main/README.md) (rootless Podman container stacks).
     - [sops-nix](https://github.com/Mic92/sops-nix) (runtime secret decryption).
     - [impermanence](https://github.com/nix-community/impermanence) (ephemeral root filesystem persistence).
     - `nix-private` (air-gapped registry: `system-info.nix`, `system-users.nix`, and SOPS files).
@@ -80,7 +80,7 @@ flowchart TD
 
 ## Secret Bindings & Security Boundaries
 
-Secret isolation follows the contract defined in [AGENTS.md §5](../AGENTS.md#5-sops-secrets):
+Secret isolation follows the contract defined in [AGENTS.md §5](https://github.com/silentnyte/nix-platform/blob/main/AGENTS.md#5-sops-secrets):
 
 1. **Zero Secret Hardcoding**: Secrets are stored exclusively in sops-encrypted YAML files.
 2. **Receiving Options**: Leaf repositories define options of type `lib.types.path` (e.g. `cfg.dbPassword`) to receive secret paths.
@@ -92,7 +92,7 @@ Secret isolation follows the contract defined in [AGENTS.md §5](../AGENTS.md#5-
       secretKey  = config.sops.secrets."forgejo/secret_key".path;
     };
     ```
-4. **Native Container Injection**: Stacks inject bound paths as native Podman secrets via `stack-secrets`. For implementation details, see [ARCHITECTURE.md](../nix-quadlet-stacks/ARCHITECTURE.md#c-core-infrastructure-directives).
+4. **Native Container Injection**: Stacks inject bound paths as native Podman secrets via `stack-secrets`. For implementation details, see [ARCHITECTURE.md](https://github.com/silentnyte/nix-quadlet-stacks/blob/main/ARCHITECTURE.md#c-core-infrastructure-directives).
 
 ---
 
@@ -130,7 +130,7 @@ System metadata and user records are injected via `nix-private`:
 - **`system-info.nix`**: Source of truth for system architectures (`system`), host IPs (`hostIP`, `tsIP`), DNS zones (`domain`), and assigned roles. Dynamically parsed by `flake.nix` to construct `nixosConfigurations`.
 - **`system-users.nix`**: Source of truth for POSIX identifiers (`uid`, `gid`), display names, emails, Unix default settings, and LDAP directory attributes.
 
-For guidelines on sensitive data handling, see [AGENTS.md §2](../AGENTS.md#2-privacy--sensitive-data-protection).
+For guidelines on sensitive data handling, see [AGENTS.md §2](https://github.com/silentnyte/nix-platform/blob/main/AGENTS.md#2-privacy--sensitive-data-protection).
 
 ---
 
