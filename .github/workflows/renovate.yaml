@@ -1,0 +1,63 @@
+name: Renovate
+
+on:
+  schedule:
+    # Daily 09:23 UTC (04:23 EST / 05:23 EDT): aligns Saturday runs with renovate.json5's
+    # 04:00-06:59 America/New_York window while processing security alerts & dashboard approvals daily.
+    - cron: "23 9 * * *"
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: "Optional single repo (e.g. silentnyte/nix-quadlet-stacks); leave empty to autodiscover all installed repos"
+        required: false
+        type: string
+      log_level:
+        description: "Renovate log level"
+        required: false
+        default: "info"
+        type: choice
+        options: [info, debug]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  renovate:
+    name: Run Renovate
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Generate GitHub App Installation Token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.RENOVATE_APP_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          # Omit `repositories` to grant token access to all repos where the App is installed under owner.
+          owner: ${{ github.repository_owner }}
+
+      - uses: DeterminateSystems/determinate-nix-action@v3
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+
+      - name: Run Renovate
+        env:
+          NIX_CONFIG: |
+            extra-experimental-features = nix-command flakes pipe-operators
+            access-tokens = github.com=${{ steps.app-token.outputs.token }}
+          RENOVATE_PLATFORM: github
+          RENOVATE_TOKEN: ${{ steps.app-token.outputs.token }}
+          RENOVATE_BINARY_SOURCE: global
+          RENOVATE_AUTODISCOVER: ${{ inputs.repository == '' && 'true' || 'false' }}
+          RENOVATE_AUTODISCOVER_FILTER: "${{ github.repository_owner }}/*"
+          RENOVATE_ONBOARDING: "false"
+          RENOVATE_REQUIRE_CONFIG: required
+          LOG_LEVEL: ${{ inputs.log_level || 'info' }}
+        run: |
+          if [ -n "${{ inputs.repository }}" ]; then
+            nix run nixpkgs#renovate -- "${{ inputs.repository }}"
+          else
+            nix run nixpkgs#renovate
+          fi

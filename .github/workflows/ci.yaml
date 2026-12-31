@@ -5,14 +5,23 @@ on:
         branches: [main]
     push:
         branches: [main]
+        paths-ignore:
+            - "**/*.md"
+            - "renovate.json5"
     workflow_dispatch:
+
+permissions:
+    contents: read
 
 concurrency:
     group: ${{ github.workflow }}-${{ github.ref }}
     cancel-in-progress: true
 
 env:
-    NIX_CONFIG: "extra-experimental-features = nix-command flakes pipe-operators"
+    NIX_CONFIG: |
+        extra-experimental-features = nix-command flakes pipe-operators
+        tarball-ttl = 0
+        access-tokens = github.com=${{ github.token }}
 
 jobs:
     lint-and-format:
@@ -21,7 +30,7 @@ jobs:
         steps:
             - uses: actions/checkout@v7
             - uses: DeterminateSystems/determinate-nix-action@v3
-            - uses: DeterminateSystems/magic-nix-cache-action@main
+            - uses: DeterminateSystems/magic-nix-cache-action@v15
             - name: Check Formatting (alejandra)
               run: nix fmt -- --check .
             - name: Check Dead Code (deadnix)
@@ -35,7 +44,7 @@ jobs:
         steps:
             - uses: actions/checkout@v7
             - uses: DeterminateSystems/determinate-nix-action@v3
-            - uses: DeterminateSystems/magic-nix-cache-action@main
+            - uses: DeterminateSystems/magic-nix-cache-action@v15
             - name: Flake Check (with local dummy secrets)
               run: |
                   nix flake check --keep-going \
@@ -54,7 +63,7 @@ jobs:
         steps:
             - uses: actions/checkout@v7
             - uses: DeterminateSystems/determinate-nix-action@v3
-            - uses: DeterminateSystems/magic-nix-cache-action@main
+            - uses: DeterminateSystems/magic-nix-cache-action@v15
             - name: Build Toplevel Dry-Run
               run: |
                   nix build .#nixosConfigurations.${{ matrix.host }}.config.system.build.toplevel \
