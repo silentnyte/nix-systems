@@ -1,0 +1,126 @@
+name: "Core Infra VM Integration Tests"
+
+on:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: "Comma-separated test names ('vps-core', 'hub-core', or 'all')"
+        type: string
+        default: "all"
+        required: false
+  pull_request:
+    branches: [main]
+    paths:
+      - "home/home-common.nix"
+      - "home/home-vops.nix"
+      - "systems/system-common.nix"
+      - "systems/vps/stacks-vops.nix"
+      - "systems/vps/edge-ingress.nix"
+      - "modules/sops/**"
+      - "lib/**"
+      - "tests/vm/**"
+      - "flake.nix"
+      - "flake.lock"
+  push:
+    branches: [main]
+    paths:
+      - "home/home-common.nix"
+      - "home/home-vops.nix"
+      - "systems/system-common.nix"
+      - "systems/vps/stacks-vops.nix"
+      - "systems/vps/edge-ingress.nix"
+      - "modules/sops/**"
+      - "lib/**"
+      - "tests/vm/**"
+      - "flake.nix"
+      - "flake.lock"
+
+permissions:
+  contents: read
+
+env:
+  NIX_CONFIG: |
+    extra-experimental-features = nix-command flakes pipe-operators
+    tarball-ttl = 0
+    access-tokens = github.com=${{ github.token }}
+
+jobs:
+  detect:
+    name: Select Core VM Tests
+    runs-on: ubuntu-26.04
+    outputs:
+      tests: ${{ steps.select.outputs.tests }}
+    steps:
+      - name: Determine tests to run
+        id: select
+        env:
+          MANUAL_TESTS: ${{ inputs.tests }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$MANUAL_TESTS" || "$MANUAL_TESTS" == "all" ]]; then
+            TESTS='["vps-core","hub-core"]'
+          else
+            TESTS="$(printf '%s' "$MANUAL_TESTS" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+          fi
+          echo "Selected tests: $TESTS"
+          echo "tests=$TESTS" >> "$GITHUB_OUTPUT"
+
+  integration:
+    needs: detect
+    if: needs.detect.outputs.tests != '[]'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    name: VM Test (${{ matrix.test }})
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-${{ matrix.test }}
+      cancel-in-progress: true
+    strategy:
+      fail-fast: false
+      matrix:
+        test: ${{ fromJson(needs.detect.outputs.tests) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Enable KVM access for Nix builders
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm
+          fi
+      - uses: DeterminateSystems/determinate-nix-action@v3
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - name: Run core-infra VM test
+        env:
+          TEST: ${{ matrix.test }}
+        run: |
+          nix build ".#integrationTests.x86_64-linux.$TEST" \
+            --override-input nix-quadlet-stacks "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-quadlet-stacks" \
+            --override-input hm-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/hm-modules" \
+            --override-input nix-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-modules" \
+            --override-input nix-private path:./private \
+            --no-link --option sandbox false -L
+
+  integration-results:
+    name: Core Infra VM Test Results
+    needs: [detect, integration]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Check integration results
+        env:
+          DETECT_RESULT: ${{ needs.detect.result }}
+          MATRIX_RESULT: ${{ needs.integration.result }}
+          TESTS: ${{ needs.detect.outputs.tests }}
+        run: |
+          set -euo pipefail
+          if [[ "$DETECT_RESULT" != "success" ]]; then
+            echo "::error::Test selection failed ($DETECT_RESULT)."
+            exit 1
+          fi
+          if [[ "$TESTS" == "[]" ]]; then
+            echo "No tests selected."
+            exit 0
+          fi
+          if [[ "$MATRIX_RESULT" != "success" ]]; then
+            echo "::error::One or more core-infra VM tests failed ($MATRIX_RESULT)."
+            exit 1
+          fi
+          echo "All core-infra VM tests passed."
