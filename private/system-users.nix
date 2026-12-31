@@ -4,6 +4,7 @@
       uid = 1001;
       gid = 100;
       email = "admin@example.com";
+      gitUsername = "admin";
       gitEmail = "admin@example.com";
       sshPublicKey = "";
       displayName = "Administrator";
