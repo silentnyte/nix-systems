@@ -1,8 +1,16 @@
 # nix-systems
 
+[![built with nix](https://img.shields.io/static/v1?logo=nixos&logoColor=white&label=&message=Built%20with%20Nix&color=41439a)](https://builtwithnix.org)
+[![CI](https://github.com/silentnyte/nix-systems/actions/workflows/ci.yaml/badge.svg)](https://github.com/silentnyte/nix-systems/actions/workflows/ci.yaml)
+[![Renovate](https://img.shields.io/badge/renovate-enabled-brightgreen.svg)](https://renovatebot.com)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 The central NixOS system configuration and deployment hub. This repository composes the custom system modules, Home Manager environments, rootless container stacks, and private system records into declarative target machine deployments.
 
 See the [nix-platform README](https://github.com/silentnyte/nix-platform/blob/main/README.md) for the overall multi-repository architecture.
+
+> [!NOTE]
+> Special thanks to [Tarow](https://github.com/Tarow) for the inspiration behind this platform. Check out their `services.podman`-based projects in [Acknowledgments](#acknowledgments) below.
 
 ---
 
@@ -134,6 +142,26 @@ For guidelines on sensitive data handling, see [AGENTS.md §2](https://github.co
 
 ---
 
+## Bootstrap
+
+1. **Enter the operator devshell** (provides `nix`, `home-manager`, `git`, and SOPS tooling):
+    ```fish
+    nix develop /persist/storage/nix-platform/nix-systems
+    ```
+2. **Clone this hub alongside the peer repositories** (see the [nix-platform workspace layout](https://github.com/silentnyte/nix-platform/blob/main/README.md#0-workspace-layout)):
+    ```fish
+    git clone https://github.com/silentnyte/nix-systems.git
+    ```
+3. **Provide the private registry & operator age key**:
+    - Place `nix-private` at `/persist/storage/nix-platform/nix-private` (referenced via `git+file://`).
+    - Restore the operator age key at `nix-private/secrets/keys.txt` for local `sops` editing. (Target hosts decrypt runtime secrets using their SSH host key, `/etc/ssh/ssh_host_ed25519_key`, preferring the persisted state path when impermanence is enabled.)
+4. **Validate before switching**:
+    ```fish
+    nixos-rebuild dry-build --flake .#<hostname>
+    ```
+
+---
+
 ## Deployment Commands
 
 Deploy systems directly using `nh` or `nixos-rebuild`:
@@ -181,3 +209,11 @@ nixos-rebuild dry-build --flake .#<hostname>
 | [`pull-logs`](scripts/pull-logs) / [`parse-logs`](scripts/parse-logs)                                         | Pulls remote host/container `journalctl` logs into `_logs/` and parses/deduplicates errors.                                                                |
 | [`grafana-to-o2`](scripts/grafana-to-o2)                                                                      | Converts Grafana dashboard JSONs into OpenObserve dashboard JSON format.                                                                                   |
 | [`git-pre-commit-privacy`](scripts/git-pre-commit-privacy) / [`install-git-hooks`](scripts/install-git-hooks) | Installs and enforces the pre-commit privacy-leak and secret-key check across all repositories.                                                            |
+
+---
+
+## Acknowledgments
+
+- **[Tarow/nix-config](https://github.com/Tarow/nix-config)** — Inspiration for NixOS and Home Manager structure.
+- **[Tarow/nix-podman-stacks](https://github.com/Tarow/nix-podman-stacks)** — Inspiration for rootless podman container stack integration (uses `services.podman`; this platform uses `quadlet-nix`).
+- **[SEIAROTg/quadlet-nix](https://github.com/SEIAROTg/quadlet-nix)** — NixOS and Home Manager module powering rootless Podman Quadlet stacks.
