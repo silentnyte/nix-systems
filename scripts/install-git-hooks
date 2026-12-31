@@ -18,6 +18,8 @@ REPOS=(
   "hm-modules"
   "nix-modules"
   "nix-quadlet-stacks"
+  "nix-installer"
+  "nix-odroid-m1s"
   "nix-private"
 )
 
