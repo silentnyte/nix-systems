@@ -236,6 +236,28 @@
       }
     );
 
+    # Scoped core-infrastructure VM integration tests (Linux only; kept outside `checks`/`packages`).
+    # Run locally (with uncommitted leaf overrides):
+    #   nix build .#integrationTests.x86_64-linux.vps-core --override-input nix-private path:./private --no-link --option sandbox false -L
+    integrationTests = let
+      vmTests = import ./tests/vm {
+        inherit
+          inputs
+          outputs
+          mkLib
+          usersInfo
+          systemsConfig
+          ;
+      };
+    in
+      forAllSystems (
+        system:
+          nixpkgs.lib.optionalAttrs (builtins.elem system [
+            "aarch64-linux"
+            "x86_64-linux"
+          ]) (vmTests.mkTestSuite system)
+      );
+
     # Formatter for consistent code style (optional but recommended)
     formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.alejandra);
   };

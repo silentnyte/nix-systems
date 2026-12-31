@@ -259,11 +259,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798738111,
-        "narHash": "sha256-jom9YH6EfLkxmjcrlND0V1eD6b3ELbo22k/dA9bLozk=",
+        "lastModified": 1798741854,
+        "narHash": "sha256-NdmxcP8eAnzWVIQYn3ZKX1J2fglv1B4k3LjoZFw9KI0=",
         "owner": "silentnyte",
         "repo": "nix-quadlet-stacks",
-        "rev": "937a3db71ab8f56b8af0c07b324f413418aca2c8",
+        "rev": "53b34952631154a1c50a80303a2c6a63b22dff7e",
         "type": "github"
       },
       "original": {
