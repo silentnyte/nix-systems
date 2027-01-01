@@ -1257,7 +1257,7 @@ def probe_and_verify_group(
 
         if b_over:
             mid = align_down(((a_ctx or p1) + (b_ctx or p2)) // 2, step)
-            cand_ctx = mid if mid > (a_ctx or p1) else (a_ctx or p1)
+            cand_ctx = max(a_ctx or p1, mid)
             print(
                 f"    -> [probe] Upper probe hit VRAM budget; bisecting to ctx={cand_ctx} ({cand_ctx // 1024}K).",
                 file=sys.stderr,
