@@ -130,11 +130,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798684991,
-        "narHash": "sha256-shh/yERjPhkuAW62MU6XqPkimG7vwb8xZQrq0WB7txQ=",
+        "lastModified": 1798831210,
+        "narHash": "sha256-056yHteq7gAnG7hsSIxz+MuBdPtl1P2KzdAuDhOkW3w=",
         "owner": "silentnyte",
         "repo": "hm-modules",
-        "rev": "ec34bdddebefc93dc9c04b2b9e157f664f12b8b5",
+        "rev": "f224be2e62a74e858e7ebc0205a7a8e12dca735b",
         "type": "github"
       },
       "original": {
@@ -217,11 +217,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798684991,
-        "narHash": "sha256-D/qIWrtFn+WLnNS2QVuPwNC9SGHyp43i5S8JeU4EDPY=",
+        "lastModified": 1798846744,
+        "narHash": "sha256-IuCCtFCkecNvRBuyL8FtaAzJm1PAf0uDIevmmtmvWxs=",
         "owner": "silentnyte",
         "repo": "nix-modules",
-        "rev": "4aaea5c573f0d91ffcae82b23e12a1694693c61f",
+        "rev": "3ab766ecc5143271d2557344940647af75afb1df",
         "type": "github"
       },
       "original": {
@@ -259,11 +259,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798741854,
-        "narHash": "sha256-NdmxcP8eAnzWVIQYn3ZKX1J2fglv1B4k3LjoZFw9KI0=",
+        "lastModified": 1798846353,
+        "narHash": "sha256-1I0bYNY7/BLsFyj4cDOatUiIdlV3IGczPteoCCJCzJE=",
         "owner": "silentnyte",
         "repo": "nix-quadlet-stacks",
-        "rev": "53b34952631154a1c50a80303a2c6a63b22dff7e",
+        "rev": "ad0544f3bb9c52f9985dc39d546341ba7039e054",
         "type": "github"
       },
       "original": {
