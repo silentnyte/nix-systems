@@ -2,6 +2,7 @@
 
 [![built with nix](https://img.shields.io/static/v1?logo=nixos&logoColor=white&label=&message=Built%20with%20Nix&color=41439a)](https://builtwithnix.org)
 [![CI](https://github.com/silentnyte/nix-systems/actions/workflows/ci.yaml/badge.svg)](https://github.com/silentnyte/nix-systems/actions/workflows/ci.yaml)
+[![VM Integration Tests](https://github.com/silentnyte/nix-systems/actions/workflows/integration.yaml/badge.svg)](https://github.com/silentnyte/nix-systems/actions/workflows/integration.yaml)
 [![Renovate](https://img.shields.io/badge/renovate-enabled-brightgreen.svg)](https://renovatebot.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -109,11 +110,14 @@ Secret isolation follows the contract defined in [AGENTS.md §5](https://github.
 ```text
 nix-systems/
 ├── flake.nix                  # Composes flake inputs, systemsConfig, and nixosConfigurations
+├── renovate-preset.json5      # Shared Renovate preset extended by all platform repositories
 ├── lib/
 │   └── default.nix            # Platform helper functions
 ├── modules/
 │   ├── sops/                  # System-wide SOPS loader and secret defaults
 │   └── users/                 # Dynamic Unix and LDAP user provisioning
+├── tests/
+│   └── vm/                    # Multi-stack host profile VM tests (vps-core, hub-core)
 └── systems/                   # Host-specific deployment configurations
     ├── system-common.nix      # Base NixOS configuration shared by all nodes
     ├── m1s/                   # Hardkernel ODROID-M1S (aarch64)
@@ -181,6 +185,10 @@ nixos-rebuild switch --flake .#<hostname>
 
 # Validate syntax and dry-build evaluation before deployment
 nixos-rebuild dry-build --flake .#<hostname>
+
+# Run host-profile VM integration tests before committing hub/stack-wiring changes (~3 min each)
+timeout --kill-after=15 600 nix build .#integrationTests.x86_64-linux.vps-core --override-input nix-private path:./private --no-link --option sandbox false -L
+timeout --kill-after=15 600 nix build .#integrationTests.x86_64-linux.hub-core --override-input nix-private path:./private --no-link --option sandbox false -L
 ```
 
 ---
