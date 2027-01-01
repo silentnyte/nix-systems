@@ -1,43 +1,14 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "commitMessageExtra": "from {{currentValue}} to {{newValue}}",
-  "timezone": "America/New_York",
-  // Saturday 04:00-06:59 local; aligns with daily 09:23 UTC (04:23 EST / 05:23 EDT) GitHub Actions cron
-  "schedule": ["* 4-6 * * 6"],
-  "minimumReleaseAge": "7 days",
-  "vulnerabilityAlerts": {
-    "enabled": true,
-    "schedule": ["at any time"],
-    "minimumReleaseAge": null,
-    "addLabels": ["security"],
-    "commitMessageSuffix": "[SECURITY]",
-    "dependencyDashboardApproval": false
-  },
   "extends": [
-    "config:recommended",
-    ":prHourlyLimitNone",
-    ":prConcurrentLimitNone"
+    "github>silentnyte/nix-systems:renovate-preset.json5"
   ],
-  // Disabled: nix-systems/flake.nix references local nix-private (git+file://) and local path: leaves;
+  // Disabled: nix-systems/flake.nix references local nix-private (git+file://);
   // hub flake.lock updates are managed locally via scripts/sync-flakes.
   "nix": {
     "enabled": false
   },
   "lockFileMaintenance": {
     "enabled": false
-  },
-  "rebaseWhen": "conflicted",
-  "platformAutomerge": true,
-  "packageRules": [
-    {
-      "description": "Group and automerge GitHub Actions updates",
-      "matchManagers": ["github-actions"],
-      "groupName": "GitHub Actions",
-      "groupSlug": "github-actions",
-      "addLabels": ["github-actions"],
-      "automergeType": "pr",
-      "automerge": true,
-      "ignoreTests": false
-    }
-  ]
+  }
 }

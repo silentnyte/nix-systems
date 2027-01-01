@@ -8,19 +8,10 @@ on:
         type: string
         default: "all"
         required: false
+  # Keep pull_request unfiltered so `Core Infra VM Test Results` always reports a status
+  # check (even on unrelated PRs where `detect` yields `[]`), allowing it to be required.
   pull_request:
     branches: [main]
-    paths:
-      - "home/home-common.nix"
-      - "home/home-vops.nix"
-      - "systems/system-common.nix"
-      - "systems/vps/stacks-vops.nix"
-      - "systems/vps/edge-ingress.nix"
-      - "modules/sops/**"
-      - "lib/**"
-      - "tests/vm/**"
-      - "flake.nix"
-      - "flake.lock"
   push:
     branches: [main]
     paths:
@@ -31,36 +22,74 @@ on:
       - "systems/vps/edge-ingress.nix"
       - "modules/sops/**"
       - "lib/**"
+      - "private/**"
       - "tests/vm/**"
       - "flake.nix"
       - "flake.lock"
+      - ".github/workflows/integration.yaml"
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 env:
   NIX_CONFIG: |
     extra-experimental-features = nix-command flakes pipe-operators
-    tarball-ttl = 0
     access-tokens = github.com=${{ github.token }}
 
 jobs:
   detect:
     name: Select Core VM Tests
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       tests: ${{ steps.select.outputs.tests }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Filter changed files
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+        with:
+          filters: |
+            core:
+              - 'home/home-common.nix'
+              - 'home/home-vops.nix'
+              - 'systems/system-common.nix'
+              - 'systems/vps/stacks-vops.nix'
+              - 'systems/vps/edge-ingress.nix'
+              - 'modules/sops/**'
+              - 'lib/**'
+              - 'private/**'
+              - 'tests/vm/**'
+              - 'flake.nix'
+              - 'flake.lock'
+              - '.github/workflows/integration.yaml'
       - name: Determine tests to run
         id: select
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          CORE_CHANGED: ${{ steps.filter.outputs.core }}
           MANUAL_TESTS: ${{ inputs.tests }}
         run: |
           set -euo pipefail
-          if [[ -z "$MANUAL_TESTS" || "$MANUAL_TESTS" == "all" ]]; then
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ -z "$MANUAL_TESTS" || "$MANUAL_TESTS" == "all" ]]; then
+              TESTS='["vps-core","hub-core"]'
+            else
+              TESTS="$(printf '%s' "$MANUAL_TESTS" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+            fi
+          elif [[ "$CORE_CHANGED" == "true" ]]; then
             TESTS='["vps-core","hub-core"]'
           else
-            TESTS="$(printf '%s' "$MANUAL_TESTS" | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | jq -R -s -c 'split("\n") | map(select(length > 0))')"
+            TESTS='[]'
           fi
           echo "Selected tests: $TESTS"
           echo "tests=$TESTS" >> "$GITHUB_OUTPUT"
@@ -71,30 +100,39 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     name: VM Test (${{ matrix.test }})
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-${{ matrix.test }}
-      cancel-in-progress: true
+    permissions:
+      contents: read
+      actions: write
     strategy:
       fail-fast: false
       matrix:
         test: ${{ fromJson(needs.detect.outputs.tests) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Enable KVM access for Nix builders
         run: |
           if [ -e /dev/kvm ]; then
             sudo chmod 666 /dev/kvm
           fi
-      - uses: DeterminateSystems/determinate-nix-action@v3
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - uses: DeterminateSystems/determinate-nix-action@d7938fe2aac02e4b32c5bbe01c7d508b2479ecdb # v3
+      - name: Restore and save Nix store
+        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          # Share one base NixOS VM closure across matrix entries to stay under GitHub's 10 GB cache cap
+          primary-key: nix-vm-${{ runner.os }}-${{ hashFiles('flake.lock', 'tests/vm/**') }}
+          restore-prefixes-first-match: nix-vm-${{ runner.os }}-
+          gc-max-store-size-linux: 3G
+          purge: ${{ github.ref == 'refs/heads/main' }}
+          purge-prefixes: nix-vm-${{ runner.os }}-
+          purge-created: 0
+          purge-primary-key: never
       - name: Run core-infra VM test
         env:
           TEST: ${{ matrix.test }}
         run: |
           nix build ".#integrationTests.x86_64-linux.$TEST" \
-            --override-input nix-quadlet-stacks "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-quadlet-stacks" \
-            --override-input hm-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/hm-modules" \
-            --override-input nix-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-modules" \
             --override-input nix-private path:./private \
             --no-link --option sandbox false -L
 
@@ -116,7 +154,7 @@ jobs:
             exit 1
           fi
           if [[ "$TESTS" == "[]" ]]; then
-            echo "No tests selected."
+            echo "No affected core-infra VM tests; nothing to check."
             exit 0
           fi
           if [[ "$MATRIX_RESULT" != "success" ]]; then

@@ -1,74 +1,93 @@
 name: "CI Hub System Validator"
 
 on:
-    pull_request:
-        branches: [main]
-    push:
-        branches: [main]
-        paths-ignore:
-            - "**/*.md"
-            - "renovate.json5"
-    workflow_dispatch:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "renovate.json5"
+      - "renovate-preset.json5"
+  workflow_dispatch:
 
 permissions:
-    contents: read
+  contents: read
 
 concurrency:
-    group: ${{ github.workflow }}-${{ github.ref }}
-    cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
-    NIX_CONFIG: |
-        extra-experimental-features = nix-command flakes pipe-operators
-        tarball-ttl = 0
-        access-tokens = github.com=${{ github.token }}
+  NIX_CONFIG: |
+    extra-experimental-features = nix-command flakes pipe-operators
+    access-tokens = github.com=${{ github.token }}
 
 jobs:
-    lint-and-format:
-        name: Lint & Format Check
-        runs-on: ubuntu-26.04
-        steps:
-            - uses: actions/checkout@v7
-            - uses: DeterminateSystems/determinate-nix-action@v3
-            - uses: DeterminateSystems/magic-nix-cache-action@v15
-            - name: Check Formatting (alejandra)
-              run: nix fmt -- --check .
-            - name: Check Dead Code (deadnix)
-              run: nix run nixpkgs#deadnix -- -f -L --exclude .git .
-            - name: Lint Anti-patterns (statix)
-              run: nix run nixpkgs#statix -- check --config ./statix.toml .
+  lint-and-format:
+    name: Lint & Format Check
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@d7938fe2aac02e4b32c5bbe01c7d508b2479ecdb # v3
+      - name: Check Formatting (alejandra)
+        run: nix fmt -- --check .
+      - name: Check Dead Code (deadnix)
+        run: nix run --inputs-from . nixpkgs#deadnix -- -f -L --exclude .git .
+      - name: Lint Anti-patterns (statix)
+        run: nix run --inputs-from . nixpkgs#statix -- check --config ./statix.toml .
+      - name: Lint Scripts (bash, shellcheck, ruff, basedpyright)
+        run: |
+          set -euo pipefail
+          mapfile -t SH_SCRIPTS < <(grep -rl '^#!/.*\(bash\|sh\)' scripts/ | sort)
+          mapfile -t PY_SCRIPTS < <(grep -rl '^#!/.*python' scripts/ | sort)
+          for f in "${SH_SCRIPTS[@]}"; do
+            bash -n "$f"
+          done
+          nix run --inputs-from . nixpkgs#shellcheck -- -S warning -x -P scripts "${SH_SCRIPTS[@]}"
+          nix run --inputs-from . nixpkgs#ruff -- check "${PY_SCRIPTS[@]}"
+          PYRIGHT_CFG="$(mktemp /tmp/pyright-XXXXXX.json)"
+          trap 'rm -f "$PYRIGHT_CFG"' EXIT
+          echo '{"typeCheckingMode": "standard"}' > "$PYRIGHT_CFG"
+          nix run --inputs-from . nixpkgs#basedpyright -- -p "$PYRIGHT_CFG" "${PY_SCRIPTS[@]}"
+      - name: Secret & Age Key Scan
+        run: |
+          set -euo pipefail
+          nix run --inputs-from . nixpkgs#gitleaks -- dir . --no-banner --redact
+          if git grep -nE 'AGE-SECRET-KEY-1[0-9A-Z]{58}'; then
+            echo "::error::Raw Age private key detected."
+            exit 1
+          fi
 
-    check-flake:
-        name: Flake Check
-        runs-on: ubuntu-26.04
-        steps:
-            - uses: actions/checkout@v7
-            - uses: DeterminateSystems/determinate-nix-action@v3
-            - uses: DeterminateSystems/magic-nix-cache-action@v15
-            - name: Flake Check (with local dummy secrets)
-              run: |
-                  nix flake check --keep-going \
-                    --override-input nix-quadlet-stacks "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-quadlet-stacks" \
-                    --override-input hm-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/hm-modules" \
-                    --override-input nix-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-modules" \
-                    --override-input nix-private path:./private
+  check-flake:
+    name: Flake Check
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@d7938fe2aac02e4b32c5bbe01c7d508b2479ecdb # v3
+      - name: Flake Check (with local dummy secrets)
+        run: |
+          nix flake check --keep-going \
+            --override-input nix-private path:./private
 
-    build-systems:
-        name: Evaluate ${{ matrix.host }}
-        runs-on: ubuntu-26.04
-        strategy:
-            fail-fast: false
-            matrix:
-                host: [m1s, nixvm, vps, wsl]
-        steps:
-            - uses: actions/checkout@v7
-            - uses: DeterminateSystems/determinate-nix-action@v3
-            - uses: DeterminateSystems/magic-nix-cache-action@v15
-            - name: Build Toplevel Dry-Run
-              run: |
-                  nix build .#nixosConfigurations.${{ matrix.host }}.config.system.build.toplevel \
-                    --override-input nix-quadlet-stacks "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-quadlet-stacks" \
-                    --override-input hm-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/hm-modules" \
-                    --override-input nix-modules "git+${{ github.server_url }}/${{ github.repository_owner }}/nix-modules" \
-                    --override-input nix-private path:./private \
-                    --dry-run
+  build-systems:
+    name: Evaluate ${{ matrix.host }}
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [m1s, nixvm, vps, wsl]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/determinate-nix-action@d7938fe2aac02e4b32c5bbe01c7d508b2479ecdb # v3
+      - name: Build Toplevel Dry-Run
+        run: |
+          nix build .#nixosConfigurations.${{ matrix.host }}.config.system.build.toplevel \
+            --override-input nix-private path:./private \
+            --dry-run

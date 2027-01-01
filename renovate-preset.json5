@@ -1,0 +1,41 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "commitMessageExtra": "from {{currentValue}} to {{newValue}}",
+  "timezone": "America/New_York",
+  // All-day Saturday avoids missed runs when GitHub Actions delays the daily 09:23 UTC cron
+  "schedule": ["* * * * 6"],
+  // Cooldown against freshly published/recalled or compromised releases
+  "minimumReleaseAge": "7 days",
+  // Queries OSV.dev alongside GitHub Security Advisories
+  "osvVulnerabilityAlerts": true,
+  // Bypass schedule, cooldown, and dashboard approval for security advisories
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "schedule": ["at any time"],
+    "minimumReleaseAge": null,
+    "addLabels": ["security"],
+    "commitMessageSuffix": "[SECURITY]",
+    "dependencyDashboardApproval": false
+  },
+  "extends": [
+    "config:recommended",
+    ":prHourlyLimitNone",
+    ":prConcurrentLimitNone",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "rebaseWhen": "conflicted",
+  // Let GitHub merge once required CI checks pass so the runner doesn't block waiting
+  "platformAutomerge": true,
+  "packageRules": [
+    {
+      "description": "Group and automerge GitHub Actions updates",
+      "matchManagers": ["github-actions"],
+      "groupName": "GitHub Actions",
+      "groupSlug": "github-actions",
+      "addLabels": ["github-actions"],
+      "automergeType": "pr",
+      "automerge": true,
+      "ignoreTests": false
+    }
+  ]
+}

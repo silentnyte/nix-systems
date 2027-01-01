@@ -2,8 +2,8 @@ name: Renovate
 
 on:
   schedule:
-    # Daily 09:23 UTC (04:23 EST / 05:23 EDT): aligns Saturday runs with renovate.json5's
-    # 04:00-06:59 America/New_York window while processing security alerts & dashboard approvals daily.
+    # Daily 09:23 UTC (04:23 EST / 05:23 EDT): aligns with renovate-preset.json5's
+    # all-day Saturday window while processing security alerts & dashboard approvals daily.
     - cron: "23 9 * * *"
   workflow_dispatch:
     inputs:
@@ -32,15 +32,14 @@ jobs:
     steps:
       - name: Generate GitHub App Installation Token
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
-          app-id: ${{ vars.RENOVATE_APP_ID }}
+          client-id: ${{ vars.RENOVATE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
           # Omit `repositories` to grant token access to all repos where the App is installed under owner.
           owner: ${{ github.repository_owner }}
 
-      - uses: DeterminateSystems/determinate-nix-action@v3
-      - uses: DeterminateSystems/magic-nix-cache-action@v15
+      - uses: DeterminateSystems/determinate-nix-action@d7938fe2aac02e4b32c5bbe01c7d508b2479ecdb # v3
 
       - name: Run Renovate
         env:
