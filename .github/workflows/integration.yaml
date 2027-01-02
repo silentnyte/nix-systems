@@ -102,7 +102,7 @@ jobs:
     name: VM Test (${{ matrix.test }})
     permissions:
       contents: read
-      actions: write
+      # actions: write # Re-enable with cache-nix-action below once #372 is fixed
     strategy:
       fail-fast: false
       matrix:
@@ -117,17 +117,18 @@ jobs:
             sudo chmod 666 /dev/kvm
           fi
       - uses: DeterminateSystems/determinate-nix-action@d7938fe2aac02e4b32c5bbe01c7d508b2479ecdb # v3
-      - name: Restore and save Nix store
-        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
-        with:
-          # Share one base NixOS VM closure across matrix entries to stay under GitHub's 10 GB cache cap
-          primary-key: nix-vm-${{ runner.os }}-${{ hashFiles('flake.lock', 'tests/vm/**') }}
-          restore-prefixes-first-match: nix-vm-${{ runner.os }}-
-          gc-max-store-size-linux: 3G
-          purge: ${{ github.ref == 'refs/heads/main' }}
-          purge-prefixes: nix-vm-${{ runner.os }}-
-          purge-created: 0
-          purge-primary-key: never
+      # Disabled until nix-community/cache-nix-action#372 (Determinate Nix 3.25+ ValidPaths 10-column schema) is fixed
+      # - name: Restore and save Nix store
+      #   uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+      #   with:
+      #     # Share one base NixOS VM closure across matrix entries to stay under GitHub's 10 GB cache cap
+      #     primary-key: nix-vm-${{ runner.os }}-${{ hashFiles('flake.lock', 'tests/vm/**') }}
+      #     restore-prefixes-first-match: nix-vm-${{ runner.os }}-
+      #     gc-max-store-size-linux: 3G
+      #     purge: ${{ github.ref == 'refs/heads/main' }}
+      #     purge-prefixes: nix-vm-${{ runner.os }}-
+      #     purge-created: 0
+      #     purge-primary-key: never
       - name: Run core-infra VM test
         env:
           TEST: ${{ matrix.test }}
