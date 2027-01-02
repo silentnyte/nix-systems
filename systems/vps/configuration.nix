@@ -31,7 +31,7 @@
   nsModules = {
     nsCrowdsecFirewallBouncer = {
       enable = true;
-      apiKey = config.sops.secrets."crowdsec/bouncer_key_firewall".path;
+      apiKey = config.sops.secrets."crowdsec/bouncer_firewall_key".path;
     };
 
     nsNodeExporter.enable = true;

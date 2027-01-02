@@ -63,17 +63,16 @@ in {
 
     alloy = {
       enable = true;
-      # openobserveToken = config.sops.secrets."openobserve/token".path;
+      # openobserveToken = config.sops.secrets."openobserve/telemetry_ingest_token".path;
     };
 
     crowdsec = {
       enable = true;
       acquis.enable = true;
       traefikBouncer = {
-        key = config.sops.secrets."crowdsec/bouncer_key_traefik".path;
+        key = config.sops.secrets."crowdsec/bouncer_traefik_key".path;
       };
-      agentUsername = config.sops.secrets."crowdsec/agent_username".path;
-      agentPassword = config.sops.secrets."crowdsec/agent_password".path;
+      agentPassword = config.sops.secrets."crowdsec/remote_agent_password".path;
       lapiHost = "crowdsec.m1s.${systemInfo.domain}";
       lapiScheme = "https";
       remoteAgent = {
@@ -108,7 +107,7 @@ in {
 
     gatus = {
       enable = true;
-      ntfyAlertToken = config.sops.secrets."ntfy/ntfy_alert_token".path;
+      ntfyAlertToken = config.sops.secrets."ntfy/alert_publisher_token".path;
       oidc = {
         enable = true;
         clientId = "gatus-nixvm";

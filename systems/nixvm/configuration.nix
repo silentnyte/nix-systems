@@ -224,7 +224,7 @@
       content = ''
         ntfy:
           auth:
-            token: "${config.sops.placeholder."ntfy/ntfy_alert_token"}"
+            token: "${config.sops.placeholder."ntfy/alert_publisher_token"}"
       '';
       owner = "vops";
       group = "users";

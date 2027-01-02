@@ -48,7 +48,7 @@ in {
 
     alloy = {
       enable = true;
-      # openobserveToken = config.sops.secrets."openobserve/token".path;
+      # openobserveToken = config.sops.secrets."openobserve/telemetry_ingest_token".path;
     };
 
     crowdsec = {
@@ -56,10 +56,10 @@ in {
       acquis.enable = true;
       firewallBouncer = {
         enable = true;
-        key = config.sops.secrets."crowdsec/bouncer_key_firewall".path;
+        key = config.sops.secrets."crowdsec/bouncer_firewall_key".path;
       };
       traefikBouncer = {
-        key = config.sops.secrets."crowdsec/bouncer_key_traefik".path;
+        key = config.sops.secrets."crowdsec/bouncer_traefik_key".path;
         clientTrustedIPs = [
           "127.0.0.1/32"
           "::1/128"
@@ -68,8 +68,7 @@ in {
           "fd7a:115c:a1e0::/48"
         ];
       };
-      agentUsername = config.sops.secrets."crowdsec/agent_username".path;
-      agentPassword = config.sops.secrets."crowdsec/agent_password".path;
+      agentPassword = config.sops.secrets."crowdsec/remote_agent_password".path;
     };
 
     headscale = {

@@ -68,7 +68,7 @@
   ];
   # Allow admin (primary group users) to read selected tokens alongside vops
   sops.secrets."llama-cpp/hf_token".mode = lib.mkForce "0440";
-  sops.secrets."renovate/forgejo_token".mode = lib.mkForce "0440";
+  sops.secrets."forgejo/dep_updater_token".mode = lib.mkForce "0440";
   sops.secrets."renovate/github_token".mode = lib.mkForce "0440";
 
   # Auto-sign locally built store paths so vps can accept closures without @wheel in trusted-users

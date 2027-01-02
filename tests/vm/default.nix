@@ -42,16 +42,15 @@
     dummySecretFile,
     dummyClientSecretHashFile,
     dummyRsaKeyFile,
-    dummyUserFile,
     ...
   }: let
     certs = mkTestCerts pkgs systemInfo.domain systemInfo.subdomain;
     sopsSecret = path: {inherit path;};
     mockSecrets = {
-      "crowdsec/agent_username" = sopsSecret dummyUserFile;
-      "crowdsec/agent_password" = sopsSecret dummySecretFile;
-      "crowdsec/bouncer_key_traefik" = sopsSecret dummySecretFile;
-      "crowdsec/bouncer_key_firewall" = sopsSecret dummySecretFile;
+      "crowdsec/remote_agent_password" = sopsSecret dummySecretFile;
+      "crowdsec/dashboard_reader_password" = sopsSecret dummySecretFile;
+      "crowdsec/bouncer_traefik_key" = sopsSecret dummySecretFile;
+      "crowdsec/bouncer_firewall_key" = sopsSecret dummySecretFile;
       "headscale/oidc_client_secret" = sopsSecret dummySecretFile;
       "headscale/oidc_client_secret_hash" = sopsSecret dummyClientSecretHashFile;
       "traefik/cf_dns_api_token" = sopsSecret dummySecretFile;

@@ -48,7 +48,7 @@ in {
 
     alloy = {
       enable = true;
-      # openobserveToken = config.sops.secrets."openobserve/token".path;
+      # openobserveToken = config.sops.secrets."openobserve/telemetry_ingest_token".path;
     };
 
     authelia = {
@@ -84,10 +84,10 @@ in {
       acquis.enable = true;
       traefikBouncer = {
         enable = true;
-        key = config.sops.secrets."crowdsec/bouncer_key_traefik".path;
+        key = config.sops.secrets."crowdsec/bouncer_traefik_key".path;
       };
-      agentUsername = config.sops.secrets."crowdsec/agent_username".path;
-      agentPassword = config.sops.secrets."crowdsec/agent_password".path;
+      agentPassword = config.sops.secrets."crowdsec/remote_agent_password".path;
+      dashboardReader.password = config.sops.secrets."crowdsec/dashboard_reader_password".path;
     };
 
     forgejo = {
@@ -100,11 +100,11 @@ in {
       secretKey = config.sops.secrets."forgejo/secret_key".path;
       internalToken = config.sops.secrets."forgejo/internal_token".path;
       actionsSecrets = {
-        apiToken = config.sops.secrets."forgejo/home_lab_api_token".path;
+        apiToken = config.sops.secrets."forgejo/ci_provisioner_token".path;
         orgs.home-lab = {
           NTFY_BASE_URL = pkgs.writeText "ntfy-base-url" "https://ntfy.${systemInfo.domain}";
-          NTFY_TOKEN = config.sops.secrets."ntfy/ntfy_alert_token".path;
-          RENOVATE_TOKEN = config.sops.secrets."renovate/forgejo_token".path;
+          NTFY_TOKEN = config.sops.secrets."ntfy/alert_publisher_token".path;
+          RENOVATE_TOKEN = config.sops.secrets."forgejo/dep_updater_token".path;
           RENOVATE_GITHUB_COM_TOKEN = config.sops.secrets."renovate/github_token".path;
         };
       };
@@ -251,7 +251,7 @@ in {
 
     ntfy = {
       enable = true;
-      ntfyAlertToken = config.sops.secrets."ntfy/ntfy_alert_token".path;
+      ntfyAlertToken = config.sops.secrets."ntfy/alert_publisher_token".path;
       ntfyAuthTokens = config.sops.secrets."ntfy/ntfy_auth_tokens".path;
       ntfyAuthUsers = config.sops.secrets."ntfy/ntfy_auth_users".path;
     };
@@ -299,7 +299,7 @@ in {
       serial = {
         port = "tcp://${systemInfo.iotSubnet}.158:6638";
       };
-      mqtt.password = config.sops.secrets."mosquitto/mqtt_user_password".path;
+      mqtt.password = config.sops.secrets."mosquitto/iot_client_password".path;
     };
 
     zwave-js-ui = {
@@ -321,7 +321,7 @@ in {
       };
       # mqtt = {
       #   enable = false;
-      #   password = config.sops.secrets."mosquitto/mqtt_user_password".path;
+      #   password = config.sops.secrets."mosquitto/iot_client_password".path;
       # };
       settings = {
         zwave.enableSoftReset = false;
